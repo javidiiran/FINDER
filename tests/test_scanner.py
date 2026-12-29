@@ -423,7 +423,7 @@ class CrossTests(unittest.TestCase):
         self.assertEqual(result["side"], "SELL")
         self.assertLess(result["rank_score"], 1.0)
 
-    def test_hourly_detection_rejects_sell_cross_below_midline(self):
+    def test_hourly_detection_accepts_sell_cross_above_rsi50_even_below_logreg_midline(self):
         from unittest.mock import patch
         from scanner import detect_hourly
         index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
@@ -438,7 +438,10 @@ class CrossTests(unittest.TestCase):
         d.loc[index[-1], "macd"] = 1.0
         with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
             result = detect_hourly(pd.DataFrame({"close": [99.0] * 400}))
-        self.assertIsNone(result)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["side"], "SELL")
+        self.assertGreater(result["rsi_cross_rsi"], 50)
+        self.assertLess(result["rsi_cross_price"], result["rsi_cross_lr_mid"])
 
     def test_buy_rejects_rsi_cross_down_even_when_other_filters_align(self):
         from unittest.mock import patch
@@ -1156,9 +1159,10 @@ class OscillatorAlignmentTests(unittest.TestCase):
             "lr_mid": [100.0, 100.0, 100.0, 100.0],
         }, index=index)
         recovered = cross_snapshot_from_indicators(d, "BUY", index[1].isoformat())
-        self.assertEqual(recovered["rsi_cross_price"], 98.5)
+        self.assertEqual(recovered["rsi_cross_price"], 98.0)
         self.assertEqual(recovered["rsi_cross_lr_mid"], 100.0)
-        self.assertEqual(recovered["rsi_cross_axis_position"], "زیر محور میانی")
+        self.assertEqual(recovered["rsi_cross_axis_position"], "زیر RSI 50")
+        self.assertLess(recovered["rsi_cross_rsi"], 50)
         self.assertEqual(cross_snapshot_from_indicators(d, "SELL", index[1].isoformat()), {})
 
     def test_same_active_setup_refreshes_rsi_cross_evidence_without_resetting_box(self):
@@ -1301,7 +1305,7 @@ class HourlyFilterDiagnosticsTests(unittest.TestCase):
             "lr_mid": [100.0] * 5, "lr_slope_pct": [slope] * 5,
             "close": [99.0 if slope > 0 else 101.0] * 5,
             "rsi": ([30.0, 30.0, 30.0, 30.0, 40.0] if slope > 0
-                    else [40.0, 40.0, 40.0, 40.0, 20.0]),
+                    else [70.0, 70.0, 70.0, 70.0, 60.0]),
             "rsi_sig": [35.0] * 5,
             "macd": ([-2.0, -2.0, -2.0, -2.0, -1.0] if slope > 0
                      else [2.0, 2.0, 2.0, 2.0, 1.0]),
@@ -2116,8 +2120,8 @@ class PersistentCrossBoxEligibilityTests(unittest.TestCase):
             "rsi_cross": "2026-12-28T08:00:00+00:00",
             "rsi_cross_price": 99.0 if buy else 101.0,
             "rsi_cross_lr_mid": 100.0,
-            "rsi_cross_rsi": 55.0 if buy else 45.0,
-            "rsi_cross_signal": 50.0,
+            "rsi_cross_rsi": 45.0 if buy else 55.0,
+            "rsi_cross_signal": 45.0 if buy else 55.0,
             "logreg_slope_pct": 0.25 if buy else -0.25,
             "macd_hist_slope": 0.12 if buy else -0.12,
             "macd_cross": "2026-12-28T07:00:00+00:00",
