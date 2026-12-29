@@ -735,13 +735,13 @@ class CrossTests(unittest.TestCase):
         invalid_sell.loc[index[11], "open"] = 13.0
         self.assertIsNone(build_price_zone(invalid_sell, "SELL"))
 
-    def test_15m_trigger_accepts_latest_four_candle_pivot_even_if_before_rsi_cross(self):
+    def test_15m_buy_uses_positive_slope_between_latest_histogram_tips(self):
         from unittest.mock import patch
         from scanner import trigger_15m
         index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
         d = pd.DataFrame({
             "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [1.0] * 46 + [0.4, 0.1, 0.2, 0.5],
+            "macd_hist": [0.1] * 48 + [0.2, 0.3],
             "close": [102.0] * 50, "ema20": [100.0] * 50,
         }, index=index)
         with patch("scanner.indicators", return_value=d):
@@ -749,8 +749,23 @@ class CrossTests(unittest.TestCase):
                 pd.DataFrame({"close": [102.0] * 50}), "BUY",
                 rsi_cross_time=index[-2].isoformat(),
             )
-        # The valley is at index[-3]; its following candle confirms the pivot.
-        self.assertEqual(result, index[-2].isoformat())
+        self.assertEqual(result, index[-1].isoformat())
+
+    def test_15m_sell_uses_negative_slope_between_latest_histogram_tips(self):
+        from unittest.mock import patch
+        from scanner import trigger_15m
+        index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
+        d = pd.DataFrame({
+            "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
+            "macd_hist": [-0.1] * 48 + [-0.2, -0.3],
+            "close": [98.0] * 50, "ema20": [100.0] * 50,
+        }, index=index)
+        with patch("scanner.indicators", return_value=d):
+            result = trigger_15m(
+                pd.DataFrame({"close": [98.0] * 50}), "SELL",
+                rsi_cross_time=index[-2].isoformat(),
+            )
+        self.assertEqual(result, index[-1].isoformat())
 
     def test_15m_trigger_waits_until_a_closed_15m_candle_after_rsi_cross(self):
         from unittest.mock import patch
@@ -1645,18 +1660,15 @@ class SmartEntryTriggerTests(unittest.TestCase):
         self.assertFalse(histogram_tip_shape([0.4, 0.1, 0.2, 0.5], "SELL")[0])
         self.assertFalse(histogram_tip_shape([-0.4, -0.1, -0.2, -0.5], "BUY")[0])
 
-    def test_15m_requires_a_real_histogram_valley_not_monotonic_alignment(self):
+    def test_15m_rejects_histogram_tip_slope_opposite_to_trade_direction(self):
         from scanner import trigger_15m
         from unittest.mock import patch
         index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
         d = pd.DataFrame({
             "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
             "close": [101.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.0] * 50,
+            "macd_hist": [0.0] * 48 + [0.3, 0.2],
         }, index=index)
-        d.loc[index[-3], ["macd", "macd_sig", "macd_hist"]] = [0.3, 0.1, 0.2]
-        d.loc[index[-2], ["macd", "macd_sig", "macd_hist"]] = [0.4, 0.1, 0.3]
-        d.loc[index[-1], ["macd", "macd_sig", "macd_hist"]] = [0.5, 0.1, 0.4]
         with patch("scanner.indicators", return_value=d):
             result = trigger_15m(
                 d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
