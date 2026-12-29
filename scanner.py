@@ -1813,7 +1813,7 @@ def format_market_window_report(window):
             f"{i}. جهت تقاطع: {item.get('cross_direction', item.get('side', 'نامشخص'))} | "
             f"جهت مجاز: {item.get('permitted_direction', 'هیچ‌کدام')} | {status}\n"
             f"شروع: {market_window_time(item.get('started_at') or item.get('cross_time'))} | "
-            f"پایان: {market_window_time(item.get('ended_at')) if item.get('ended_at') else ('هنوز باز' if status == 'باز' else 'نامشخص')} | "
+            f"پایان: {market_window_time(item.get('ended_at') or item.get('expires_at')) if (item.get('ended_at') or item.get('expires_at')) else 'نامشخص'} | "
             f"علت پایان: {item.get('close_reason') or '—'}"
         )
     lines.append(f"علت وضعیت فعلی: {window.get('reason', 'نامشخص')}")
