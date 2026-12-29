@@ -2224,3 +2224,96 @@ class TechnicalRatingRetryTests(unittest.IsolatedAsyncioTestCase):
             "4h": "BEARISH",
             "1d": "BEARISH",
         })
+
+
+
+class MarketWindowLifecycleTests(unittest.TestCase):
+    def _frame(self, side="BUY", cross_axis_valid=True):
+        idx = pd.date_range("2026-12-29T00:00:00Z", periods=4, freq="1h")
+        if side == "BUY":
+            rsi, signal = [40, 42, 55, 57], [45, 45, 50, 51]
+            close = [99, 99, 99, 99] if cross_axis_valid else [101, 101, 101, 101]
+        else:
+            rsi, signal = [60, 58, 45, 43], [55, 55, 50, 49]
+            close = [101, 101, 101, 101] if cross_axis_valid else [99, 99, 99, 99]
+        return pd.DataFrame({
+            "rsi": rsi, "rsi_sig": signal, "close": close,
+            "lr_mid": [100.0] * 4, "lr_slope_pct": [0.25] * 4,
+        }, index=idx)
+
+    def test_valid_cross_opens_window_and_stores_rating_and_slope(self):
+        from scanner import update_market_window_history
+        state = {}
+        window = update_market_window_history(
+            state, self._frame(), {"ratings": {
+                "5m": "BULLISH", "15m": "BEARISH", "30m": "NEUTRAL",
+                "1h": "BULLISH", "4h": "BEARISH", "1d": "BULLISH",
+            }}, now=pd.Timestamp("2026-12-29T04:01:00Z")
+        )
+        self.assertTrue(window["open"])
+        self.assertEqual(window["side"], "BUY")
+        self.assertEqual(window["btc_lr_mid_slope_pct"], 0.25)
+        self.assertEqual(len(window["history_24h"]), 1)
+        self.assertEqual(state["pending_market_window_events"][0]["type"], "opened")
+
+    def test_wrong_side_cross_does_not_open_window(self):
+        from scanner import update_market_window_history
+        state = {}
+        window = update_market_window_history(
+            state, self._frame("BUY", False),
+            now=pd.Timestamp("2026-12-29T04:01:00Z")
+        )
+        self.assertFalse(window["open"])
+        self.assertEqual(window["history_24h"], [])
+
+    def test_wrong_side_opposite_cross_only_closes_existing_window(self):
+        from scanner import update_market_window_history
+        state = {"active_market_window": {
+            "window_id": "old", "side": "BUY", "cross_direction": "BUY",
+            "permitted_direction": "BUY", "started_at": "2026-12-29T00:00:00+00:00",
+            "cross_time": "2026-12-29T00:00:00+00:00",
+            "expires_at": "2026-12-29T07:00:00+00:00", "status": "open",
+        }, "last_market_cross_id": "2026-12-29T01:00:00+00:00"}
+        window = update_market_window_history(
+            state, self._frame("SELL", False),
+            now=pd.Timestamp("2026-12-29T04:01:00Z")
+        )
+        self.assertFalse(window["open"])
+        self.assertIsNone(state["active_market_window"])
+        self.assertEqual(state["pending_market_window_events"][-1]["type"], "closed")
+
+    def test_expiry_closes_and_records_end_time(self):
+        from scanner import update_market_window_history
+        state = {"active_market_window": {
+            "window_id": "old", "side": "BUY", "cross_direction": "BUY",
+            "permitted_direction": "BUY", "started_at": "2026-12-29T00:00:00+00:00",
+            "cross_time": "2026-12-29T00:00:00+00:00",
+            "expires_at": "2026-12-29T07:00:00+00:00", "status": "open",
+        }, "last_market_cross_id": "2026-12-29T00:00:00+00:00"}
+        window = update_market_window_history(
+            state, self._frame("BUY", False),
+            now=pd.Timestamp("2026-12-29T07:01:00Z")
+        )
+        self.assertFalse(window["open"])
+        self.assertEqual(state["pending_market_window_events"][-1]["window"]["ended_at"],
+                         "2026-12-29T07:00:00+00:00")
+
+    def test_report_contains_24h_history_and_btc_indicators(self):
+        from scanner import format_market_window_report
+        report = format_market_window_report({
+            "open": True, "side": "BUY", "started_at": "start",
+            "expires_at": "end", "btc_lr_mid_slope_pct": 0.12,
+            "btc_technical_ratings_all": {
+                "5m": "BULLISH", "15m": "BEARISH", "30m": "NEUTRAL",
+                "1h": "BULLISH", "4h": "BEARISH", "1d": "BULLISH",
+            },
+            "history_24h": [{
+                "cross_direction": "BUY", "permitted_direction": "BUY",
+                "started_at": "start", "ended_at": "end", "status": "closed",
+            }],
+        })
+        self.assertIn("شیب محور میانی LogReg بیت‌کوین", report)
+        self.assertIn("5m 🟢", report)
+        self.assertIn("جهت تقاطع: BUY", report)
+        self.assertIn("شروع: start", report)
+        self.assertIn("پایان: end", report)
