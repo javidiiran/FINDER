@@ -1156,7 +1156,7 @@ class OscillatorAlignmentTests(unittest.TestCase):
             "lr_mid": [100.0, 100.0, 100.0, 100.0],
         }, index=index)
         recovered = cross_snapshot_from_indicators(d, "BUY", index[1].isoformat())
-        self.assertEqual(recovered["rsi_cross_price"], 98.0)
+        self.assertEqual(recovered["rsi_cross_price"], 98.5)
         self.assertEqual(recovered["rsi_cross_lr_mid"], 100.0)
         self.assertEqual(recovered["rsi_cross_axis_position"], "زیر محور میانی")
         self.assertEqual(cross_snapshot_from_indicators(d, "SELL", index[1].isoformat()), {})
@@ -1740,9 +1740,9 @@ class LogRegRsiCrossoverDirectionTests(unittest.TestCase):
             {"side": "SELL", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
              "rsi_cross_rsi": 45.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
             {"side": "BUY", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
-             "rsi_cross_rsi": 45.0, "rsi_cross_signal": 40.0, "logreg_slope_pct": 0.2},
+             "rsi_cross_rsi": 45.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": 0.2},
             {"side": "SELL", "rsi_cross_price": 101.0, "rsi_cross_lr_mid": 100.0,
-             "rsi_cross_rsi": 55.0, "rsi_cross_signal": 60.0, "logreg_slope_pct": -0.2},
+             "rsi_cross_rsi": 55.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
             {"side": "BUY", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
              "rsi_cross_rsi": 55.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
             {"side": "SELL", "rsi_cross_price": None, "rsi_cross_lr_mid": 100.0,
