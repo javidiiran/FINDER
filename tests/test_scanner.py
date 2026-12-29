@@ -1193,7 +1193,7 @@ class OscillatorAlignmentTests(unittest.TestCase):
         )
         self.assertEqual(result["rsi_cross_price"], 99.5)
         self.assertEqual(result["rsi_cross_lr_mid"], 100.5)
-        self.assertEqual(result["rsi_cross_axis_position"], "زیر محور میانی")
+        self.assertEqual(result["rsi_cross_axis_position"], "زیر RSI 50")
         self.assertEqual(result["box_created_at"], original_box_time)
         self.assertEqual((result["zone_low"], result["zone_high"]), (99.0, 101.0))
 
@@ -1305,7 +1305,7 @@ class HourlyFilterDiagnosticsTests(unittest.TestCase):
             "lr_mid": [100.0] * 5, "lr_slope_pct": [slope] * 5,
             "close": [99.0 if slope > 0 else 101.0] * 5,
             "rsi": ([30.0, 30.0, 30.0, 30.0, 40.0] if slope > 0
-                    else [70.0, 70.0, 70.0, 70.0, 60.0]),
+                    else [70.0, 70.0, 70.0, 70.0, 30.0]),
             "rsi_sig": [35.0] * 5,
             "macd": ([-2.0, -2.0, -2.0, -2.0, -1.0] if slope > 0
                      else [2.0, 2.0, 2.0, 2.0, 1.0]),
