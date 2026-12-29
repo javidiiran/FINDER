@@ -831,7 +831,7 @@ def histogram_tip_shape(histogram, side, window=4, require_pivot=False):
 
 
 def trigger_15m(frame, side, now=None, rsi_cross_time=None):
-    """After the 1h RSI cross, require aligned slope between the latest two closed 15m histogram tips."""
+    """15m trigger: retain conditions 1-5 and 9; replace conditions 6-8 with the latest two-tip slope."""
     if frame is None or len(frame) < 40 or side not in ("BUY", "SELL") or not rsi_cross_time:
         return None
     frame = closed_candles(frame, 15 * 60, now)
@@ -843,17 +843,34 @@ def trigger_15m(frame, side, now=None, rsi_cross_time=None):
     except (TypeError, ValueError):
         return None
     d = indicators(frame).dropna(subset=["ema20", "macd_hist"])
-    # The RSI cross activates the 15m check; the connected histogram-tip line
-    # is calculated from the latest two closed candles.
-    if d.empty or d.index[-1] <= cross_time or len(d) < 2:
+    # Conditions 1-4: sufficient history, a valid 1h RSI cross, at least
+    # one closed 15m candle after it, and evaluation of the latest four closed bars.
+    if d.empty or d.index[-1] <= cross_time or len(d) < 4:
         return None
-    recent = d.iloc[-2:]
+    recent = d.iloc[-4:]
+    values = recent.macd_hist.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        return None
+    # Condition 5: a histogram valley for BUY or a peak for SELL must form
+    # inside the latest four closed candles. No extra fitted-slope,
+    # consecutive-change-count, or pivot-confirmation requirements are applied.
+    if side == "BUY":
+        formation_ok = any(
+            values[i] <= values[i - 1] and values[i] < values[i + 1]
+            for i in range(1, len(values) - 1)
+        )
+    else:
+        formation_ok = any(
+            values[i] >= values[i - 1] and values[i] > values[i + 1]
+            for i in range(1, len(values) - 1)
+        )
     latest = recent.iloc[-1]
+    # Condition 9: latest closed price remains on the correct side of EMA20.
     price_aligned = latest.close > latest.ema20 if side == "BUY" else latest.close < latest.ema20
-    # The 15m trigger now uses only the slope of the line connecting the
-    # latest two CLOSED histogram-bar tips; no pivot or multi-bar shape test.
-    slope_ok = histogram_tip_slope_matches_side(recent.macd_hist.to_numpy(), side)
-    if slope_ok and price_aligned:
+    # Replacement for conditions 6-8: slope of the line joining only the
+    # latest two CLOSED histogram-bar tips, in the trade direction.
+    slope_ok = histogram_tip_slope_matches_side(values[-2:], side)
+    if formation_ok and price_aligned and slope_ok:
         return recent.index[-1].isoformat()
     return None
 
@@ -900,27 +917,21 @@ def trigger_10m(frame, side):
 
 
 def trigger_5m(frame, side, now=None):
-    """5m entry trigger: closed-bar breakout, volume/EMA confirmation and aligned MACD-tip slope."""
+    """5m trigger: only directional slope between the last two closed histogram tips and EMA9/EMA21 ordering."""
     if frame is None or len(frame) < 30 or side not in ("BUY", "SELL"):
         return None
     frame = closed_candles(frame, 5 * 60, now)
     if frame is None or len(frame) < 30:
         return None
-    d = indicators(frame).dropna(subset=["ema20", "ema9", "ema21", "macd_hist"])
-    if len(d) < 22:
+    d = indicators(frame).dropna(subset=["ema9", "ema21", "macd_hist"])
+    if len(d) < 2:
         return None
-    i = len(d) - 1
-    prior = d.iloc[i - 3:i]
-    baseline = float(d.volume.iloc[i - 20:i].mean())
-    volume_ok = baseline <= 0 or d.volume.iloc[i] >= 1.2 * baseline
-    histogram_ok, _ = histogram_tip_shape(d.macd_hist.iloc[-4:].to_numpy(), side, 4)
-    if side == "BUY":
-        breakout = d.close.iloc[i] > prior.high.max()
-        trend = d.close.iloc[i] > d.ema20.iloc[i] and d.ema9.iloc[i] > d.ema21.iloc[i]
-    else:
-        breakout = d.close.iloc[i] < prior.low.min()
-        trend = d.close.iloc[i] < d.ema20.iloc[i] and d.ema9.iloc[i] < d.ema21.iloc[i]
-    return d.index[i].isoformat() if breakout and trend and volume_ok and histogram_ok else None
+    recent = d.iloc[-2:]
+    latest = recent.iloc[-1]
+    # EMA alignment means EMA9 above EMA21 for BUY and below EMA21 for SELL.
+    ema_aligned = latest.ema9 > latest.ema21 if side == "BUY" else latest.ema9 < latest.ema21
+    histogram_aligned = histogram_tip_slope_matches_side(recent.macd_hist.to_numpy(dtype=float), side)
+    return recent.index[-1].isoformat() if ema_aligned and histogram_aligned else None
 
 
 async def refresh_candidate_triggers(session, sem, candidates):
