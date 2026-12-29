@@ -2489,15 +2489,13 @@ async def check_entry(session, sem, candidate, market_prices=None, market_window
         return None
     async with sem:
         try:
-            frame1, frame15, frame5 = await asyncio.gather(
+            frame1, frame15 = await asyncio.gather(
                 candles(session, symbol, "1h", LOOKBACK + 35),
                 candles(session, symbol, "15m", 100),
-                candles(session, symbol, "5m", 100),
             )
             now = pd.Timestamp.now(tz="UTC")
             frame1 = closed_candles(frame1, 60 * 60, now)
             frame15 = closed_candles(frame15, 15 * 60, now)
-            frame5 = closed_candles(frame5, 5 * 60, now)
             if frame1 is None or len(frame1) < 10:
                 return None
             # Preserve the actual latest CLOSED candle. Dropping NaN rows here
@@ -2543,6 +2541,8 @@ async def check_entry(session, sem, candidate, market_prices=None, market_window
             t15 = trigger_15m(frame15, side, rsi_cross_time=candidate.get("rsi_cross"))
             if not t15:
                 return None
+            frame5 = await candles(session, symbol, "5m", 100)
+            frame5 = closed_candles(frame5, 5 * 60, pd.Timestamp.now(tz="UTC"))
             t5 = trigger_5m(frame5, side)
             if not t5:
                 return None
