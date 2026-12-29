@@ -767,7 +767,7 @@ class CrossTests(unittest.TestCase):
             )
         self.assertEqual(result, index[-1].isoformat())
 
-    def test_15m_trigger_waits_until_a_closed_15m_candle_after_rsi_cross(self):
+    def test_15m_trigger_can_use_four_closed_bars_formed_before_hourly_rsi_cross(self):
         from unittest.mock import patch
         from scanner import trigger_15m
         index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
@@ -779,9 +779,11 @@ class CrossTests(unittest.TestCase):
         with patch("scanner.indicators", return_value=d):
             result = trigger_15m(
                 pd.DataFrame({"close": [102.0] * 50}), "BUY",
-                rsi_cross_time=index[-1].isoformat(),
+                # Authorization happens after the latest 15m bar, but the
+                # already-formed four-bar pattern remains eligible for scanning.
+                rsi_cross_time=(index[-1] + pd.Timedelta(minutes=15)).isoformat(),
             )
-        self.assertIsNone(result)
+        self.assertEqual(result, index[-1].isoformat())
 
     def test_flat_market_rsi_is_neutral(self):
         from scanner import indicators
