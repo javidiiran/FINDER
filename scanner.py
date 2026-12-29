@@ -1710,7 +1710,7 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
             active["ended_at"] = expiry.isoformat()
             active["close_reason"] = "پایان اعتبار هفت‌ساعته"
             active["status"] = "closed"
-            history.append(active)
+            store_history(active)
             pending.append({"type": "closed", "window": dict(active)})
             state["active_market_window"] = None
             active = None
