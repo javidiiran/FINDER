@@ -81,7 +81,7 @@ class CrossTests(unittest.TestCase):
         idx = pd.date_range("2026-01-01T00:00:00Z", periods=3, freq="1h")
         frame = pd.DataFrame({"rsi": [40.0, 42.0, 55.0], "rsi_sig": [45.0, 45.0, 50.0],
                               "close": [99.0] * 3, "lr_mid": [100.0] * 3}, index=idx)
-        window = evaluate_btc_market_window(frame, now=idx[1] + pd.Timedelta(hours=7, minutes=1))
+        window = evaluate_btc_market_window(frame, now=idx[2] + pd.Timedelta(hours=7, minutes=1))
         self.assertFalse(window["open"])
         self.assertIsNone(window["side"])
 

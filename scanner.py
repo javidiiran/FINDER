@@ -1620,7 +1620,7 @@ def evaluate_btc_market_window(d, now=None):
         current_diff = float(cross["rsi"]) - float(cross["rsi_sig"])
         price, mid = float(cross["close"]), float(cross["lr_mid"])
         live_rsi, live_signal = float(d.iloc[-1]["rsi"]), float(d.iloc[-1]["rsi_sig"])
-        cross_at = pd.Timestamp(d.index[cross_index])
+        cross_at = pd.Timestamp(d.index[cross_index]) + pd.Timedelta(hours=1)
         cross_at = cross_at.tz_localize("UTC") if cross_at.tzinfo is None else cross_at.tz_convert("UTC")
         current_time = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
         current_time = current_time.tz_localize("UTC") if current_time.tzinfo is None else current_time.tz_convert("UTC")
