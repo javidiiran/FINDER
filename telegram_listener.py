@@ -155,7 +155,17 @@ async def send_text(session, text, markup=None):
 
 async def render_chart_with_feedback(session, symbol, state):
     try:
-        await scanner.send_chart(session, symbol, state)
+        snapshot = await read_repo_json(session, "top10.json", {"candidates": []})
+        symbols = [
+            item.get("symbol") for item in snapshot.get("candidates", [])
+            if isinstance(item, dict) and item.get("symbol")
+            and scanner.candidate_report_eligible(item)
+        ]
+        await scanner.send_chart(
+            session, symbol, state,
+            market_window=snapshot.get("market_window"),
+            report_symbols=symbols,
+        )
     except Exception as exc:
         logging.exception("Chart rendering failed for %s", symbol)
         await send_text(session, f"⚠️ ساخت تصویر {symbol} ناموفق بود: {type(exc).__name__}: {str(exc)[:300]}")
