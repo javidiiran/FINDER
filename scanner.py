@@ -2790,6 +2790,18 @@ async def main():
                 if delivered:
                     state["pending_market_window_events"].remove(market_event)
                     save_state(state)
+            if pending_events:
+                try:
+                    published_state = await publish_repo_json(
+                        session, "state.json", state,
+                        "Persist BTC market window open and close history",
+                    )
+                    if published_state is not None:
+                        state = published_state
+                        save_state(state)
+                        last_state_publish = time.monotonic()
+                except Exception as exc:
+                    logging.warning("Market-window lifecycle state publish failed: %s", exc)
             state_clock = time.monotonic()
             if state_clock - last_state_publish >= 300:
                 try:
