@@ -1687,7 +1687,7 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
                     "تقاطع معکوس معتبر" if axis_ok else "تقاطع معکوس نامعتبر از نظر محور؛ فقط برای بستن پنجره"
                 )
                 active["status"] = "closed"
-                history.append(active)
+                store_history(active)
                 pending.append({"type": "closed", "window": dict(active)})
                 state["active_market_window"] = None
                 active = None
@@ -1696,7 +1696,7 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
                     active["ended_at"] = cross_id
                     active["close_reason"] = "تقاطع جدید هم‌جهت؛ شروع بازه هفت‌ساعته جدید"
                     active["status"] = "closed"
-                    history.append(active)
+                    store_history(active)
                     pending.append({"type": "closed", "window": dict(active)})
                 expires = cross_at + pd.Timedelta(hours=7)
                 active = {
