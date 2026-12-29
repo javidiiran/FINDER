@@ -62,8 +62,9 @@ class CrossTests(unittest.TestCase):
         window = evaluate_btc_market_window(frame, now=idx[-1] + pd.Timedelta(minutes=1))
         self.assertTrue(window["open"])
         self.assertEqual(window["side"], "BUY")
-        self.assertTrue(market_window_allows_side(window, "BUY"))
-        self.assertFalse(market_window_allows_side(window, "SELL"))
+        check_time = idx[-1] + pd.Timedelta(minutes=1)
+        self.assertTrue(market_window_allows_side(window, "BUY", now=check_time))
+        self.assertFalse(market_window_allows_side(window, "SELL", now=check_time))
 
     def test_btc_market_window_sell_requires_above_axis_and_live_rsi_below_signal(self):
         from scanner import evaluate_btc_market_window
