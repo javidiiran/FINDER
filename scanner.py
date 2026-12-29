@@ -380,88 +380,72 @@ def hourly_filter_diagnostic(d, technical_rating=None):
     return result
 
 def rsi_cross_axis_snapshot(d, index):
-    """Project the RSI/Signal intersection time onto price and the LogReg midline.
-
-    RSI and Signal are linearly interpolated to their intersection between two
-    closed 1h samples. Price and LogReg midline are interpolated by the same
-    time fraction; their relative position at that instant defines the axis side.
-    """
+    """Capture RSI at the RSI/Signal intersection; RSI 50 is the middle axis."""
     if d is None or index <= 0 or index >= len(d):
         return {}
-    needed = ("rsi", "rsi_sig", "close", "lr_mid")
     try:
-        values = {
-            key: (float(d[key].iloc[index - 1]), float(d[key].iloc[index]))
-            for key in needed
-        }
+        rsi_prev, rsi_now = float(d["rsi"].iloc[index - 1]), float(d["rsi"].iloc[index])
+        sig_prev, sig_now = float(d["rsi_sig"].iloc[index - 1]), float(d["rsi_sig"].iloc[index])
     except (KeyError, TypeError, ValueError, IndexError):
         return {}
-    if not all(np.isfinite(v) for pair in values.values() for v in pair):
+    if not all(np.isfinite(x) for x in (rsi_prev, rsi_now, sig_prev, sig_now)):
         return {}
-    previous_diff = values["rsi"][0] - values["rsi_sig"][0]
-    current_diff = values["rsi"][1] - values["rsi_sig"][1]
+    previous_diff, current_diff = rsi_prev - sig_prev, rsi_now - sig_now
     denominator = current_diff - previous_diff
     if denominator == 0:
         return {}
     fraction = -previous_diff / denominator
     if not np.isfinite(fraction) or not 0.0 <= fraction <= 1.0:
         return {}
-
-    def interpolate(pair):
-        return pair[0] + fraction * (pair[1] - pair[0])
-
-    price = interpolate(values["close"])
-    mid = interpolate(values["lr_mid"])
-    return {
-        "rsi_cross_price": price,
-        "rsi_cross_lr_mid": mid,
-        # Keep post-cross closed-candle ordering as directional evidence.
-        "rsi_cross_rsi": values["rsi"][1],
-        "rsi_cross_signal": values["rsi_sig"][1],
+    rsi_at_cross = rsi_prev + fraction * (rsi_now - rsi_prev)
+    result = {
+        "rsi_cross_rsi": rsi_at_cross,
+        "rsi_cross_signal": rsi_at_cross,
         "rsi_cross_fraction": fraction,
         "rsi_cross_axis_position": (
-            "زیر محور میانی" if price < mid else
-            "بالای محور میانی" if price > mid else "روی محور میانی"
+            "زیر RSI 50" if rsi_at_cross < 50 else
+            "بالای RSI 50" if rsi_at_cross > 50 else "روی RSI 50"
         ),
     }
+    # Keep these legacy display fields, but never use them to qualify a cross.
+    try:
+        price, mid = float(d["close"].iloc[index]), float(d["lr_mid"].iloc[index])
+        if np.isfinite(price) and np.isfinite(mid):
+            result.update({"rsi_cross_price": price, "rsi_cross_lr_mid": mid})
+    except (KeyError, TypeError, ValueError, IndexError):
+        pass
+    return result
 
 
 def find_rsi_transition(d, side):
-    """Return the qualifying RSI/Signal transition index in the latest four closed candles."""
+    """Find a directional RSI/Signal cross in the latest four closed candles at the correct side of RSI 50."""
     if d is None or len(d) < 4 or side not in ("BUY", "SELL"):
         return None
     window = d.iloc[-4:]
-    needed = ["rsi", "rsi_sig", "lr_mid", "close"]
     if not all(
         col in window and np.isfinite(pd.to_numeric(window[col], errors="coerce")).all()
-        for col in needed
+        for col in ("rsi", "rsi_sig")
     ):
         return None
-
     relations = np.sign(
         window["rsi"].to_numpy(dtype=float) - window["rsi_sig"].to_numpy(dtype=float)
     )
     aligned = 1 if side == "BUY" else -1
     if relations[-1] != aligned or not np.any(relations[:-1] == -aligned):
         return None
-
     start = len(d) - 4
     for i in range(len(d) - 1, start, -1):
         previous = float(d.rsi.iloc[i - 1]) - float(d.rsi_sig.iloc[i - 1])
         current = float(d.rsi.iloc[i]) - float(d.rsi_sig.iloc[i])
-        transitioned = (
-            previous <= 0 < current if side == "BUY"
-            else previous >= 0 > current
-        )
+        transitioned = previous <= 0 < current if side == "BUY" else previous >= 0 > current
         if not transitioned:
             continue
         cross = rsi_cross_axis_snapshot(d, i)
         try:
-            price = float(cross["rsi_cross_price"])
-            mid = float(cross["rsi_cross_lr_mid"])
+            rsi_at_cross = float(cross["rsi_cross_rsi"])
         except (KeyError, TypeError, ValueError):
             continue
-        if (price < mid) if side == "BUY" else (price > mid):
+        if np.isfinite(rsi_at_cross) and (rsi_at_cross < 50 if side == "BUY" else rsi_at_cross > 50):
             return i
     return None
 
@@ -598,9 +582,12 @@ def cross_snapshot_from_indicators(d, side, cross_time):
     snapshot = rsi_cross_axis_snapshot(d, index)
     if not snapshot:
         return {}
-    price, mid = snapshot["rsi_cross_price"], snapshot["rsi_cross_lr_mid"]
-    on_correct_side = price < mid if side == "BUY" else price > mid
-    return snapshot if on_correct_side else {}
+    try:
+        rsi_at_cross = float(snapshot["rsi_cross_rsi"])
+    except (KeyError, TypeError, ValueError):
+        return {}
+    on_correct_side = rsi_at_cross < 50 if side == "BUY" else rsi_at_cross > 50
+    return snapshot if np.isfinite(rsi_at_cross) and on_correct_side else {}
 
 
 def setup_timestamp_age_hours(value, now=None):
@@ -1032,22 +1019,19 @@ def hourly_box_reentry_matches_side(setup, hourly):
 
 
 def rsi_cross_axis_matches_side(item):
-    """Validate RSI-intersection projection against the LogReg midline and signed slope."""
+    """Validate RSI at the cross against RSI 50 and preserve signed LogReg slope alignment."""
     try:
-        price = float(item["rsi_cross_price"])
-        mid = float(item["rsi_cross_lr_mid"])
         rsi = float(item["rsi_cross_rsi"])
-        rsi_signal = float(item["rsi_cross_signal"])
         slope = float(item["logreg_slope_pct"])
         side = item.get("side")
     except (KeyError, TypeError, ValueError):
         return False
-    if not all(np.isfinite(x) for x in (price, mid, rsi, rsi_signal, slope)):
+    if not (np.isfinite(rsi) and np.isfinite(slope)):
         return False
     if side == "BUY":
-        return price < mid and rsi > rsi_signal and slope > 0
+        return rsi < 50 and slope > 0
     if side == "SELL":
-        return price > mid and rsi < rsi_signal and slope < 0
+        return rsi > 50 and slope < 0
     return False
 
 
@@ -1084,8 +1068,7 @@ def candidate_report_eligible(item):
     # Legacy snapshots have no immutable RSI-cross candle fields; keep their
     # previous strict live-oscillator validation during migration.
     rsi_discovery_fields = (
-        "rsi_cross_price", "rsi_cross_lr_mid", "rsi_cross_rsi",
-        "rsi_cross_signal", "logreg_slope_pct", "zone_low", "zone_high",
+        "rsi_cross_rsi", "logreg_slope_pct", "zone_low", "zone_high",
     )
     if any(item.get(field) is None for field in rsi_discovery_fields):
         return oscillator_positions_match_side(item)
@@ -2524,11 +2507,11 @@ async def check_entry(session, sem, candidate, market_prices=None, market_window
                 logging.info("%s %s entry rejected: 1h fatigue status=%s (%s)",
                              symbol, side, fatigue.get("status", "unknown"), fatigue.get("reason"))
                 return None
-            # Recheck the original 1h RSI crossover candle against its own LogReg
-            # midline. BUY must have crossed below it; SELL must have crossed above it.
+            # Recheck the original 1h RSI crossover value against RSI 50.
+            # BUY must cross below 50; SELL must cross above 50.
             if not rsi_cross_axis_matches_side(candidate):
                 logging.info(
-                    "%s %s entry rejected: 1h RSI crossover candle is missing or on the wrong LogReg side",
+                    "%s %s entry rejected: 1h RSI crossover RSI is missing or on the wrong side of 50",
                     symbol, side,
                 )
                 return None
