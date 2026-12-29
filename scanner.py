@@ -1757,6 +1757,17 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
     }
 
 
+def market_window_time(value):
+    if not value:
+        return "نامشخص"
+    try:
+        timestamp = pd.Timestamp(value)
+        timestamp = timestamp.tz_localize("UTC") if timestamp.tzinfo is None else timestamp.tz_convert("UTC")
+        return timestamp.tz_convert(TEHRAN).strftime("%Y-%m-%d %H:%M:%S") + " تهران"
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def format_market_window_report(window):
     window = window if isinstance(window, dict) else {}
     if window.get("open") and window.get("side") == "BUY":
@@ -1776,12 +1787,12 @@ def format_market_window_report(window):
         "📊 گزارش وضعیت پنجره‌های بازار بیت‌کوین | 1h",
         label,
         f"جهت مجاز فعلی: {window.get('side') or 'هیچ‌کدام'}",
-        f"شروع پنجره فعلی: {window.get('started_at') or 'ندارد'}",
-        f"پایان اعتبار پنجره فعلی: {window.get('expires_at') or 'ندارد'}",
+        f"شروع پنجره فعلی: {market_window_time(window.get('started_at')) if window.get('started_at') else 'ندارد'}",
+        f"پایان اعتبار پنجره فعلی: {market_window_time(window.get('expires_at')) if window.get('expires_at') else 'ندارد'}",
         f"شیب محور میانی LogReg بیت‌کوین: {slope_text}",
         f"Technical Rating بیت‌کوین | 5m، 15m، 30m، 1h، 4h، 1d: {rating_line}",
         "",
-        "📚 تمام پنجره‌های ۲۴ ساعت گذشته (زمان‌ها UTC):",
+        "📚 تمام پنجره‌های ۲۴ ساعت گذشته (زمان‌ها به وقت تهران):",
     ]
     history = window.get("history_24h") or []
     if not history:
@@ -1791,8 +1802,8 @@ def format_market_window_report(window):
         lines.append(
             f"{i}. جهت تقاطع: {item.get('cross_direction', item.get('side', 'نامشخص'))} | "
             f"جهت مجاز: {item.get('permitted_direction', 'هیچ‌کدام')} | {status}\n"
-            f"شروع: {item.get('started_at') or item.get('cross_time') or 'نامشخص'} | "
-            f"پایان: {item.get('ended_at') or ('هنوز باز' if status == 'باز' else 'نامشخص')} | "
+            f"شروع: {market_window_time(item.get('started_at') or item.get('cross_time'))} | "
+            f"پایان: {market_window_time(item.get('ended_at')) if item.get('ended_at') else ('هنوز باز' if status == 'باز' else 'نامشخص')} | "
             f"علت پایان: {item.get('close_reason') or '—'}"
         )
     lines.append(f"علت وضعیت فعلی: {window.get('reason', 'نامشخص')}")
