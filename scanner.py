@@ -1659,6 +1659,12 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
     now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
     history = state.setdefault("market_window_history", [])
     pending = state.setdefault("pending_market_window_events", [])
+    def store_history(item):
+        for stored in history:
+            if stored.get("window_id") == item.get("window_id"):
+                stored.update(item)
+                return
+        history.append(dict(item))
     active = state.get("active_market_window")
     cross_index = latest_rsi_cross_index(d) if d is not None and not d.empty else None
     if cross_index is not None:
