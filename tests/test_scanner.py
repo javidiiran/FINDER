@@ -1685,30 +1685,38 @@ class LogRegRsiCrossoverDirectionTests(unittest.TestCase):
         index = pd.date_range("2026-12-28T00:00:00Z", periods=4, freq="1h")
         if side == "BUY":
             return pd.DataFrame({
-                "rsi": [30.0, 30.0, 40.0, 42.0],
+                "rsi": [30.0, 30.0, 47.0, 49.0],
                 "rsi_sig": [35.0, 35.0, 35.0, 36.0],
-                "close": [99.0, 99.0, 99.0, 99.0],
+                "close": [98.0, 98.0, 103.0, 103.0],
                 "lr_mid": [100.0, 100.0, 100.0, 100.0],
             }, index=index)
         return pd.DataFrame({
-            "rsi": [40.0, 40.0, 30.0, 28.0],
+            "rsi": [40.0, 40.0, 25.0, 23.0],
             "rsi_sig": [35.0, 35.0, 35.0, 34.0],
-            "close": [101.0, 101.0, 101.0, 101.0],
+            "close": [103.0, 103.0, 97.0, 97.0],
             "lr_mid": [100.0, 100.0, 100.0, 100.0],
         }, index=index)
 
-    def test_buy_cross_must_be_below_logreg_midline(self):
-        from scanner import find_rsi_transition
+    def test_buy_uses_intersection_projection_not_cross_candle_close(self):
+        from scanner import find_rsi_transition, rsi_cross_axis_snapshot
         d = self._frame("BUY")
+        self.assertGreater(d.close.iloc[2], d.lr_mid.iloc[2])
         self.assertEqual(find_rsi_transition(d, "BUY"), 2)
-        d.loc[d.index[2], "close"] = 100.5
+        snapshot = rsi_cross_axis_snapshot(d, 2)
+        self.assertAlmostEqual(snapshot["rsi_cross_fraction"], 5.0 / 17.0)
+        self.assertLess(snapshot["rsi_cross_price"], snapshot["rsi_cross_lr_mid"])
+        d.loc[d.index[1], "close"] = 103.0
         self.assertIsNone(find_rsi_transition(d, "BUY"))
 
-    def test_sell_cross_must_be_above_logreg_midline(self):
-        from scanner import find_rsi_transition
+    def test_sell_uses_intersection_projection_not_cross_candle_close(self):
+        from scanner import find_rsi_transition, rsi_cross_axis_snapshot
         d = self._frame("SELL")
+        self.assertLess(d.close.iloc[2], d.lr_mid.iloc[2])
         self.assertEqual(find_rsi_transition(d, "SELL"), 2)
-        d.loc[d.index[2], "close"] = 99.5
+        snapshot = rsi_cross_axis_snapshot(d, 2)
+        self.assertAlmostEqual(snapshot["rsi_cross_fraction"], 1.0 / 3.0)
+        self.assertGreater(snapshot["rsi_cross_price"], snapshot["rsi_cross_lr_mid"])
+        d.loc[d.index[1], "close"] = 97.0
         self.assertIsNone(find_rsi_transition(d, "SELL"))
 
     def test_cross_direction_must_match_logreg_slope_direction(self):
@@ -1716,7 +1724,7 @@ class LogRegRsiCrossoverDirectionTests(unittest.TestCase):
         self.assertIsNone(find_rsi_transition(self._frame("BUY"), "SELL"))
         self.assertIsNone(find_rsi_transition(self._frame("SELL"), "BUY"))
 
-    def test_signal_gate_rechecks_crossover_axis_side_for_buy_and_sell(self):
+    def test_signal_gate_rechecks_intersection_axis_side_for_buy_and_sell(self):
         from scanner import rsi_cross_axis_matches_side
         self.assertTrue(rsi_cross_axis_matches_side({
             "side": "BUY", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
@@ -1732,9 +1740,9 @@ class LogRegRsiCrossoverDirectionTests(unittest.TestCase):
             {"side": "SELL", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
              "rsi_cross_rsi": 45.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
             {"side": "BUY", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
-             "rsi_cross_rsi": 45.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": 0.2},
+             "rsi_cross_rsi": 45.0, "rsi_cross_signal": 40.0, "logreg_slope_pct": 0.2},
             {"side": "SELL", "rsi_cross_price": 101.0, "rsi_cross_lr_mid": 100.0,
-             "rsi_cross_rsi": 55.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
+             "rsi_cross_rsi": 55.0, "rsi_cross_signal": 60.0, "logreg_slope_pct": -0.2},
             {"side": "BUY", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
              "rsi_cross_rsi": 55.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
             {"side": "SELL", "rsi_cross_price": None, "rsi_cross_lr_mid": 100.0,
