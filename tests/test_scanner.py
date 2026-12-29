@@ -2266,6 +2266,16 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         self.assertFalse(window["open"])
         self.assertEqual(window["history_24h"], [])
 
+    def test_expired_historical_cross_does_not_emit_false_open_close_pair(self):
+        from scanner import update_market_window_history
+        state = {}
+        window = update_market_window_history(
+            state, self._frame("BUY", True),
+            now=pd.Timestamp("2026-12-29T12:01:00Z")
+        )
+        self.assertFalse(window["open"])
+        self.assertEqual(state.get("pending_market_window_events", []), [])
+
     def test_wrong_side_opposite_cross_only_closes_existing_window(self):
         from scanner import update_market_window_history
         state = {"active_market_window": {
