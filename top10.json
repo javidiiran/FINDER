@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2026-12-29 20:33:01",
+  "updated_at_tehran": "2026-12-29 20:34:51",
   "count": 0,
   "candidates": [],
   "filter_diagnostics": {
@@ -17,8 +17,8 @@
       "macd_aligned": 13,
       "macd_opposed": 2,
       "macd_unknown": 0,
-      "technical_rating_aligned": 20,
-      "technical_rating_opposed": 49,
+      "technical_rating_aligned": 23,
+      "technical_rating_opposed": 46,
       "technical_rating_unknown": 17,
       "all_oscillator_filters_pass": 13
     },
@@ -64,7 +64,7 @@
     "btc_macd_hist_slope": -0.3022311682468626,
     "btc_macd_zero_position": "منفی",
     "btc_technical_ratings_all": {
-      "5m": "BEARISH",
+      "5m": "NEUTRAL",
       "15m": "BEARISH",
       "30m": "BEARISH",
       "1h": "BEARISH",
@@ -84,7 +84,7 @@
       "history_24h": [],
       "btc_lr_mid_slope_pct": 0.03326311393243575,
       "btc_technical_ratings_all": {
-        "5m": "BEARISH",
+        "5m": "NEUTRAL",
         "15m": "BEARISH",
         "30m": "BEARISH",
         "1h": "BEARISH",
@@ -106,7 +106,7 @@
     "history_24h": [],
     "btc_lr_mid_slope_pct": 0.03326311393243575,
     "btc_technical_ratings_all": {
-      "5m": "BEARISH",
+      "5m": "NEUTRAL",
       "15m": "BEARISH",
       "30m": "BEARISH",
       "1h": "BEARISH",
