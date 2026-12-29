@@ -1648,9 +1648,19 @@ def evaluate_btc_market_window(d, now=None):
         return {**closed, "reason": "اطلاعات RSI یا LogReg بیت‌کوین ناقص است"}
 
 
-def market_window_allows_side(window, side):
-    return bool(isinstance(window, dict) and window.get("open") is True
-                and window.get("side") == side and side in ("BUY", "SELL"))
+def market_window_allows_side(window, side, now=None):
+    """Fail closed for stale, expired, malformed, or unavailable market windows."""
+    if not (isinstance(window, dict) and window.get("open") is True
+            and window.get("side") == side and side in ("BUY", "SELL")):
+        return False
+    try:
+        expires = pd.Timestamp(window["expires_at"])
+        expires = expires.tz_localize("UTC") if expires.tzinfo is None else expires.tz_convert("UTC")
+        current = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+        current = current.tz_localize("UTC") if current.tzinfo is None else current.tz_convert("UTC")
+        return current < expires
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def update_market_window_history(state, d, technical_rating=None, now=None):
@@ -2558,7 +2568,7 @@ def chart_keyboard(symbols):
     return {"inline_keyboard": rows}
 
 
-async def send_chart(session, symbol, state=None):
+async def send_chart(session, symbol, state=None, market_window=None, report_symbols=None):
     h1, m30, m15, btc = await asyncio.gather(
         candles(session, symbol, "1h", 480), candles(session, symbol, "30m", 480),
         candles(session, symbol, "15m", 480), candles(session, "PF_XBTUSD", "1h", 480))
@@ -2583,8 +2593,12 @@ async def send_chart(session, symbol, state=None):
     form = aiohttp.FormData()
     form.add_field("chat_id", chat); form.add_field("caption", f"نمودار درخواستی | {symbol}")
     form.add_field("photo", png, filename=f"{symbol}.png", content_type="image/png")
-    current_symbols = [x.get("symbol") for x in load_candidates().get("candidates", []) if x.get("symbol")]
-    form.add_field("reply_markup", json.dumps(report_menu_keyboard(current_symbols), ensure_ascii=False))
+    current_symbols = report_symbols
+    if current_symbols is None:
+        current_symbols = [x.get("symbol") for x in load_candidates().get("candidates", []) if x.get("symbol")]
+    form.add_field("reply_markup", json.dumps(
+        report_menu_keyboard(current_symbols, market_window), ensure_ascii=False
+    ))
     async with session.post(f"https://api.telegram.org/bot{token}/sendPhoto", data=form,
                             timeout=aiohttp.ClientTimeout(total=90)) as response:
         response.raise_for_status()
@@ -2694,6 +2708,7 @@ async def main():
             rating_ok = sum(1 for x in ratings.values() if x.get("ratings", {}).get("1h") is not None)
             logging.info("TradingView Technical Rating 1h available: %d/%d", rating_ok, len(symbols))
             btc_hourly = None
+            btc_data = None
             try:
                 btc_frame = await candles(session, 'PF_XBTUSD', '1h', LOOKBACK + 35)
                 btc_closed = closed_candles(btc_frame, 3600)
@@ -2706,6 +2721,13 @@ async def main():
             market_window = update_market_window_history(
                 state, btc_data, ratings.get("PF_XBTUSD", {})
             )
+            if btc_data is None:
+                # A persisted window is not permission to trade while BTC 1h data
+                # is unavailable: keep its history, but fail closed for this cycle.
+                market_window = {
+                    **market_window, "open": False, "side": None,
+                    "reason": "داده یک‌ساعته بیت‌کوین در دسترس نیست؛ جهت فعلاً مجاز نیست",
+                }
             if btc_hourly is not None:
                 btc_hourly["market_window"] = market_window
             hourly = await asyncio.gather(*(
