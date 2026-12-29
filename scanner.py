@@ -379,6 +379,53 @@ def hourly_filter_diagnostic(d, technical_rating=None):
             result["rsi_cross"] = "not_formed"
     return result
 
+def rsi_cross_axis_snapshot(d, index):
+    """Project the RSI/Signal intersection time onto price and the LogReg midline.
+
+    RSI and Signal are linearly interpolated to their intersection between two
+    closed 1h samples. Price and LogReg midline are interpolated by the same
+    time fraction; their relative position at that instant defines the axis side.
+    """
+    if d is None or index <= 0 or index >= len(d):
+        return {}
+    needed = ("rsi", "rsi_sig", "close", "lr_mid")
+    try:
+        values = {
+            key: (float(d[key].iloc[index - 1]), float(d[key].iloc[index]))
+            for key in needed
+        }
+    except (KeyError, TypeError, ValueError, IndexError):
+        return {}
+    if not all(np.isfinite(v) for pair in values.values() for v in pair):
+        return {}
+    previous_diff = values["rsi"][0] - values["rsi_sig"][0]
+    current_diff = values["rsi"][1] - values["rsi_sig"][1]
+    denominator = current_diff - previous_diff
+    if denominator == 0:
+        return {}
+    fraction = -previous_diff / denominator
+    if not np.isfinite(fraction) or not 0.0 <= fraction <= 1.0:
+        return {}
+
+    def interpolate(pair):
+        return pair[0] + fraction * (pair[1] - pair[0])
+
+    price = interpolate(values["close"])
+    mid = interpolate(values["lr_mid"])
+    return {
+        "rsi_cross_price": price,
+        "rsi_cross_lr_mid": mid,
+        # Keep post-cross closed-candle ordering as directional evidence.
+        "rsi_cross_rsi": values["rsi"][1],
+        "rsi_cross_signal": values["rsi_sig"][1],
+        "rsi_cross_fraction": fraction,
+        "rsi_cross_axis_position": (
+            "زیر محور میانی" if price < mid else
+            "بالای محور میانی" if price > mid else "روی محور میانی"
+        ),
+    }
+
+
 def find_rsi_transition(d, side):
     """Return the qualifying RSI/Signal transition index in the latest four closed candles."""
     if d is None or len(d) < 4 or side not in ("BUY", "SELL"):
@@ -395,8 +442,6 @@ def find_rsi_transition(d, side):
         window["rsi"].to_numpy(dtype=float) - window["rsi_sig"].to_numpy(dtype=float)
     )
     aligned = 1 if side == "BUY" else -1
-    # Both lines must have occupied opposite relative positions in the window,
-    # and the most recent closed candle must finish in the signal direction.
     if relations[-1] != aligned or not np.any(relations[:-1] == -aligned):
         return None
 
@@ -408,11 +453,15 @@ def find_rsi_transition(d, side):
             previous <= 0 < current if side == "BUY"
             else previous >= 0 > current
         )
-        on_side = (
-            float(d.close.iloc[i]) < float(d.lr_mid.iloc[i])
-            if side == "BUY" else float(d.close.iloc[i]) > float(d.lr_mid.iloc[i])
-        )
-        if transitioned and on_side:
+        if not transitioned:
+            continue
+        cross = rsi_cross_axis_snapshot(d, i)
+        try:
+            price = float(cross["rsi_cross_price"])
+            mid = float(cross["rsi_cross_lr_mid"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (price < mid) if side == "BUY" else (price > mid):
             return i
     return None
 
@@ -502,18 +551,11 @@ def detect_hourly(frame, calculated=None):
         return None
     zone = build_price_zone(frame, side, float(d.lr_mid.iloc[last])) or {}
     rsi_cross_time = d.index[rsi_cross].isoformat()
-    cross_close = float(d.close.iloc[rsi_cross])
-    cross_mid = float(d.lr_mid.iloc[rsi_cross])
-    cross_rsi = float(d.rsi.iloc[rsi_cross])
-    cross_rsi_signal = float(d.rsi_sig.iloc[rsi_cross])
+    cross_snapshot = rsi_cross_axis_snapshot(d, rsi_cross)
     return {
         "side": side, "rank_score": abs(slope),
         "rsi_cross": rsi_cross_time,
-        "rsi_cross_price": cross_close,
-        "rsi_cross_lr_mid": cross_mid,
-        "rsi_cross_rsi": cross_rsi,
-        "rsi_cross_signal": cross_rsi_signal,
-        "rsi_cross_axis_position": "زیر محور میانی" if cross_close < cross_mid else "بالای محور میانی" if cross_close > cross_mid else "روی محور میانی",
+        **cross_snapshot,
         "macd_value": macd_value,
         "macd_signal": macd_signal,
         "macd_hist": float(d.macd_hist.iloc[last]),
@@ -551,21 +593,14 @@ def cross_snapshot_from_indicators(d, side, cross_time):
         if side == "BUY"
         else crossed_down(d.rsi, d.rsi_sig, index)
     )
-    close = float(d.close.iloc[index])
-    mid = float(d.lr_mid.iloc[index])
-    on_correct_side = close < mid if side == "BUY" else close > mid
-    if not crossed or not on_correct_side:
+    if not crossed:
         return {}
-    return {
-        "rsi_cross_price": close,
-        "rsi_cross_lr_mid": mid,
-        "rsi_cross_rsi": float(d.rsi.iloc[index]),
-        "rsi_cross_signal": float(d.rsi_sig.iloc[index]),
-        "rsi_cross_axis_position": (
-            "زیر محور میانی" if close < mid else
-            "بالای محور میانی" if close > mid else "روی محور میانی"
-        ),
-    }
+    snapshot = rsi_cross_axis_snapshot(d, index)
+    if not snapshot:
+        return {}
+    price, mid = snapshot["rsi_cross_price"], snapshot["rsi_cross_lr_mid"]
+    on_correct_side = price < mid if side == "BUY" else price > mid
+    return snapshot if on_correct_side else {}
 
 
 def setup_timestamp_age_hours(value, now=None):
@@ -997,7 +1032,7 @@ def hourly_box_reentry_matches_side(setup, hourly):
 
 
 def rsi_cross_axis_matches_side(item):
-    """Validate crossover direction, crossover-candle axis location, and signed LogReg slope."""
+    """Validate RSI-intersection projection against the LogReg midline and signed slope."""
     try:
         price = float(item["rsi_cross_price"])
         mid = float(item["rsi_cross_lr_mid"])
