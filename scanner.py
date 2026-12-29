@@ -831,7 +831,7 @@ def histogram_tip_shape(histogram, side, window=4, require_pivot=False):
 
 
 def trigger_15m(frame, side, now=None, rsi_cross_time=None):
-    """After the 1h RSI cross, check the latest four closed 15m candles for a histogram valley/peak."""
+    """After the 1h RSI cross, require aligned slope between the latest two closed 15m histogram tips."""
     if frame is None or len(frame) < 40 or side not in ("BUY", "SELL") or not rsi_cross_time:
         return None
     frame = closed_candles(frame, 15 * 60, now)
@@ -843,9 +843,9 @@ def trigger_15m(frame, side, now=None, rsi_cross_time=None):
     except (TypeError, ValueError):
         return None
     d = indicators(frame).dropna(subset=["ema20", "macd_hist"])
-    # The RSI cross activates the 15m check; histogram pivots may predate the cross
-    # as long as they remain inside the latest four closed 15m candles.
-    if d.empty or d.index[-1] <= cross_time or len(d) < 4:
+    # The RSI cross activates the 15m check; the connected histogram-tip line
+    # is calculated from the latest two closed candles.
+    if d.empty or d.index[-1] <= cross_time or len(d) < 2:
         return None
     recent = d.iloc[-2:]
     latest = recent.iloc[-1]
