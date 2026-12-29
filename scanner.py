@@ -2744,10 +2744,28 @@ async def main():
                 state, ranked_all, candidates
             )
             candidates = await refresh_candidate_triggers(session, sem, candidates)
+            # A large scan cycle can cross the seven-hour deadline after discovery.
+            # Recheck at the snapshot boundary so an expired direction cannot remain
+            # visible in Top-10 while the next cycle is starting.
+            if not market_window_allows_side(market_window, market_window.get("side")):
+                if market_window.get("open"):
+                    market_window = {
+                        **market_window, "open": False, "side": None,
+                        "reason": "مهلت هفت‌ساعته پنجره پایان یافته است",
+                    }
+                    if btc_hourly is not None:
+                        btc_hourly["market_window"] = market_window
+                candidates = []
+                reserve_candidates = []
             save_candidates._diagnostics = filter_summary
             save_candidates(candidates, btc_hourly, market_window)
             snapshot = load_candidates()
-            snapshot_signature = "|".join(
+            window_signature = (
+                f"{bool(market_window.get('open'))}:"
+                f"{market_window.get('side')}:"
+                f"{market_window.get('expires_at')}"
+            )
+            snapshot_signature = window_signature + "|" + "|".join(
                 f"{c.get('symbol')}:{c.get('side')}:{c.get('setup_time')}:{c.get('zone_low')}:{c.get('zone_high')}"
                 for c in candidates
             )
