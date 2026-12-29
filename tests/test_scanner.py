@@ -2357,3 +2357,18 @@ class MarketWindowFailClosedTests(unittest.TestCase):
         now = pd.Timestamp("2026-12-29T10:00:00Z")
         self.assertTrue(market_window_allows_side(window, "SELL", now=now))
         self.assertFalse(market_window_allows_side(window, "BUY", now=now))
+
+
+class MarketWindowReportScheduleTests(unittest.TestCase):
+    def test_open_history_row_shows_scheduled_seven_hour_end(self):
+        from scanner import format_market_window_report
+        report = format_market_window_report({
+            "open": True, "side": "BUY",
+            "history_24h": [{
+                "window_id": "w1", "side": "BUY", "cross_direction": "BUY",
+                "permitted_direction": "BUY", "status": "open",
+                "started_at": "2026-12-29T10:00:00+00:00",
+                "expires_at": "2026-12-29T17:00:00+00:00",
+            }],
+        })
+        self.assertIn("پایان: 2026-12-29 20:30:00 تهران", report)
