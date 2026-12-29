@@ -860,8 +860,10 @@ def trigger_15m(frame, side, now=None, rsi_cross_time=None):
     except (TypeError, ValueError):
         return None
     d = indicators(frame).dropna(subset=["ema20", "macd_hist"])
-    # A 15m candle must have closed after the recorded 1h RSI-cross time.
-    if d.empty or d.index[-1] <= cross_time or len(d) < 4:
+    # The 1h cross authorizes trigger scanning, but the four-bar 15m
+    # pattern may have formed before that cross. Do not impose a timestamp
+    # ordering between the authorization event and the historical trigger bars.
+    if d.empty or len(d) < 4:
         return None
     recent = d.iloc[-4:]
     values = recent.macd_hist.to_numpy(dtype=float)
@@ -2379,19 +2381,9 @@ async def scan_hourly_symbol(session, sem, symbol, state, market_prices=None, te
                 # This is separate from, and does not alter, the 15m/5m triggers.
                 if not hourly_box_reentry_matches_side(setup, d):
                     return None
-                try:
-                    frame15, frame5 = await asyncio.gather(
-                        candles(session, symbol, "15m", 100),
-                        candles(session, symbol, "5m", 100),
-                    )
-                    trigger_now = pd.Timestamp.now(tz="UTC")
-                    frame15 = closed_candles(frame15, 15 * 60, trigger_now)
-                    frame5 = closed_candles(frame5, 5 * 60, trigger_now)
-                    if not trigger_15m(frame15, setup.get("side"), rsi_cross_time=setup.get("rsi_cross")) or not trigger_5m(frame5, setup.get("side")):
-                        return None
-                except Exception as exc:
-                    logging.warning("%s retained setup box-trigger check failed: %s", symbol, exc)
-                    return None
+                # 15m/5m triggers are deliberately not evaluated here:
+                # trigger scanning is authorized only after this setup has
+                # entered Top-10 or reserve, in the downstream signal pool.
             # Technical Rating is report-only: retain its value and diagnostic
             # classification, but never use it to include/exclude a candidate.
             rating_1h = rating.get("ratings", {}).get("1h")
