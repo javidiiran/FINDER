@@ -741,7 +741,7 @@ class CrossTests(unittest.TestCase):
         index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
         d = pd.DataFrame({
             "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [0.1] * 48 + [0.2, 0.3],
+            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.2, 0.3],
             "close": [102.0] * 50, "ema20": [100.0] * 50,
         }, index=index)
         with patch("scanner.indicators", return_value=d):
@@ -757,7 +757,7 @@ class CrossTests(unittest.TestCase):
         index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
         d = pd.DataFrame({
             "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [-0.1] * 48 + [-0.2, -0.3],
+            "macd_hist": [-0.1] * 46 + [-0.4, -0.1, -0.2, -0.3],
             "close": [98.0] * 50, "ema20": [100.0] * 50,
         }, index=index)
         with patch("scanner.indicators", return_value=d):
@@ -1660,6 +1660,22 @@ class SmartEntryTriggerTests(unittest.TestCase):
         self.assertFalse(histogram_tip_shape([0.4, 0.1, 0.2, 0.5], "SELL")[0])
         self.assertFalse(histogram_tip_shape([-0.4, -0.1, -0.2, -0.5], "BUY")[0])
 
+    def test_15m_requires_histogram_valley_or_peak_in_latest_four_closed_candles(self):
+        from scanner import trigger_15m
+        from unittest.mock import patch
+        index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
+        d = pd.DataFrame({
+            "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
+            "close": [101.0] * 50, "ema20": [100.0] * 50,
+            "macd_hist": [0.1] * 48 + [0.2, 0.3],
+        }, index=index)
+        with patch("scanner.indicators", return_value=d):
+            result = trigger_15m(
+                d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
+                rsi_cross_time=index[-5].isoformat(),
+            )
+        self.assertIsNone(result)
+
     def test_15m_rejects_histogram_tip_slope_opposite_to_trade_direction(self):
         from scanner import trigger_15m
         from unittest.mock import patch
@@ -1676,6 +1692,59 @@ class SmartEntryTriggerTests(unittest.TestCase):
             )
         self.assertIsNone(result)
 
+    def test_5m_trigger_uses_only_two_closed_histogram_tips_and_ema_order(self):
+        from scanner import trigger_5m
+        from unittest.mock import patch
+        now = pd.Timestamp("2026-12-28T12:06:00Z")
+        index = pd.date_range(end="2026-12-28T12:00:00Z", periods=30, freq="5min")
+        d = pd.DataFrame({
+            "open": [99.0] * 30, "high": [100.0] * 30,
+            "low": [98.0] * 30, "close": [90.0] * 30,
+            "volume": [1.0] * 30, "ema20": [100.0] * 30,
+            "ema9": [99.0] * 30, "ema21": [98.5] * 30,
+            "macd_hist": [0.1] * 28 + [0.2, 0.3],
+        }, index=index)
+        with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
+            result = trigger_5m(d, "BUY", now=now)
+        # No breakout, volume, or EMA20 confirmation is needed.
+        self.assertEqual(result, index[-1].isoformat())
+
+    def test_5m_trigger_sell_requires_negative_tip_slope_and_ema9_below_ema21(self):
+        from scanner import trigger_5m
+        from unittest.mock import patch
+        now = pd.Timestamp("2026-12-28T12:06:00Z")
+        index = pd.date_range(end="2026-12-28T12:00:00Z", periods=30, freq="5min")
+        d = pd.DataFrame({
+            "open": [99.0] * 30, "high": [100.0] * 30,
+            "low": [98.0] * 30, "close": [110.0] * 30,
+            "volume": [1.0] * 30, "ema20": [100.0] * 30,
+            "ema9": [98.0] * 30, "ema21": [99.0] * 30,
+            "macd_hist": [0.1] * 28 + [-0.2, -0.3],
+        }, index=index)
+        with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
+            result = trigger_5m(d, "SELL", now=now)
+        self.assertEqual(result, index[-1].isoformat())
+
+    def test_5m_rejects_opposite_histogram_slope_or_ema_order(self):
+        from scanner import trigger_5m
+        from unittest.mock import patch
+        now = pd.Timestamp("2026-12-28T12:06:00Z")
+        index = pd.date_range(end="2026-12-28T12:00:00Z", periods=30, freq="5min")
+        d = pd.DataFrame({
+            "open": [99.0] * 30, "high": [100.0] * 30,
+            "low": [98.0] * 30, "close": [99.0] * 30,
+            "volume": [1.0] * 30, "ema20": [98.0] * 30,
+            "ema9": [99.0] * 30, "ema21": [98.0] * 30,
+            "macd_hist": [0.1] * 28 + [0.3, 0.2],
+        }, index=index)
+        with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
+            self.assertIsNone(trigger_5m(d, "BUY", now=now))
+            d.loc[index[-2], "macd_hist"] = 0.1
+            d.loc[index[-1], "macd_hist"] = 0.2
+            d.loc[index[-1], "ema9"] = 97.0
+            d.loc[index[-1], "ema21"] = 98.0
+            self.assertIsNone(trigger_5m(d, "BUY", now=now))
+
     def test_5m_trigger_ignores_the_unclosed_latest_candle(self):
         from scanner import trigger_5m
         from unittest.mock import patch
@@ -1684,13 +1753,11 @@ class SmartEntryTriggerTests(unittest.TestCase):
         d = pd.DataFrame({
             "open": [99.0] * 30, "high": [100.0] * 30,
             "low": [98.0] * 30, "close": [99.0] * 30,
-            "volume": [100.0] * 30, "ema20": [98.0] * 30,
+            "volume": [1.0] * 30, "ema20": [98.0] * 30,
             "ema9": [99.0] * 30, "ema21": [98.5] * 30,
-            "macd_hist": [0.1, 0.2, 0.3] * 10,
+            "macd_hist": [0.1] * 27 + [0.4, 0.3, 0.8],
         }, index=index)
-        # This would be a breakout if the still-open 12:00 candle were used.
-        d.iloc[-1, d.columns.get_loc("close")] = 101.0
-        d.iloc[-1, d.columns.get_loc("high")] = 102.0
+        # The open candle's higher histogram tip would reverse the closed-bar slope.
         with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
             result = trigger_5m(d, "BUY", now=now)
         self.assertIsNone(result)
