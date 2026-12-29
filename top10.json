@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2026-12-29 20:45:26",
+  "updated_at_tehran": "2026-12-29 20:46:00",
   "count": 0,
   "candidates": [],
   "filter_diagnostics": {
@@ -36,8 +36,8 @@
       "macd_aligned": 9,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 71,
-      "technical_rating_opposed": 18,
+      "technical_rating_aligned": 70,
+      "technical_rating_opposed": 19,
       "technical_rating_unknown": 20,
       "all_oscillator_filters_pass": 9
     }
