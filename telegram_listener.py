@@ -126,7 +126,7 @@ async def latest_report_keyboard(session, extra_markup=None):
         if isinstance(item, dict) and item.get("symbol")
         and scanner.candidate_report_eligible(item)
     ]
-    menu = scanner.report_menu_keyboard(symbols)
+    menu = scanner.report_menu_keyboard(symbols, snapshot.get("market_window"))
     # Preserve confirmation controls (e.g. clear/cancel), then append the live menu.
     if extra_markup and extra_markup.get("inline_keyboard"):
         rows = extra_markup["inline_keyboard"]
@@ -172,7 +172,7 @@ async def handle_update(session, update):
                 x.get("symbol") for x in snapshot.get("candidates", [])
                 if x.get("symbol") and scanner.candidate_report_eligible(x)
             ]
-            await send_text(session, "XAUT DIRECTION | منوی کنترل ربات\nگزارش‌ها از آخرین داده ذخیره‌شده خوانده می‌شوند.", scanner.report_menu_keyboard(symbols))
+            await send_text(session, "XAUT DIRECTION | منوی کنترل ربات\nگزارش‌ها از آخرین داده ذخیره‌شده خوانده می‌شوند.", scanner.report_menu_keyboard(symbols, snapshot.get("market_window")))
         return
 
     callback = update.get("callback_query")
@@ -193,7 +193,12 @@ async def handle_update(session, update):
         "callback_query_id": callback["id"], "text": notice
     })
 
-    if action == "report|btc":
+    if action == "report|market_window":
+        snapshot = await read_repo_json(session, "top10.json", {"candidates": []})
+        symbols = [x.get("symbol") for x in snapshot.get("candidates", []) if x.get("symbol")]
+        await send_text(session, scanner.format_market_window_report(snapshot.get("market_window")),
+                        scanner.report_menu_keyboard(symbols, snapshot.get("market_window")))
+    elif action == "report|btc":
         state = await read_repo_json(session, "state.json", {})
         await scanner.send_btc_status(session, state)
     elif action == "report|top10":
@@ -202,7 +207,7 @@ async def handle_update(session, update):
             x.get("symbol") for x in snapshot.get("candidates", [])
             if x.get("symbol") and scanner.candidate_report_eligible(x)
         ]
-        await send_text(session, scanner.format_candidate_report(snapshot), scanner.report_menu_keyboard(symbols))
+        await send_text(session, scanner.format_candidate_report(snapshot), scanner.report_menu_keyboard(symbols, snapshot.get("market_window")))
     elif action == "report|filters":
         snapshot = await read_repo_json(session, "top10.json", {"candidates": []})
         symbols = [
@@ -210,7 +215,7 @@ async def handle_update(session, update):
             if x.get("symbol") and scanner.candidate_report_eligible(x)
         ]
         await send_text(session, scanner.format_filter_report(snapshot),
-                        scanner.report_menu_keyboard(symbols))
+                        scanner.report_menu_keyboard(symbols, snapshot.get("market_window")))
     elif action == "report|signals":
         state = await read_repo_json(session, "state.json", {})
         await scanner.send_saved_signals(session, state)
@@ -243,7 +248,7 @@ async def handle_update(session, update):
             ), None)
             if candidate is not None:
                 await send_text(session, scanner.format_candidate_detail(candidate, snapshot),
-                                scanner.report_menu_keyboard([symbol]))
+                                scanner.report_menu_keyboard([symbol], snapshot.get("market_window")))
             else:
                 archived = next((
                     item for item in state.get("saved_signals", [])

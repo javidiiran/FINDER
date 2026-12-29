@@ -52,6 +52,52 @@ class SMCFreshBreakoutTests(unittest.TestCase):
 
 
 class CrossTests(unittest.TestCase):
+    def test_btc_market_window_buy_requires_below_axis_and_live_rsi_above_signal(self):
+        from scanner import evaluate_btc_market_window, market_window_allows_side
+        idx = pd.date_range("2026-01-01T00:00:00Z", periods=4, freq="1h")
+        frame = pd.DataFrame({"rsi": [40.0, 42.0, 55.0, 57.0],
+                              "rsi_sig": [45.0, 45.0, 50.0, 51.0],
+                              "close": [99.0, 99.0, 98.0, 100.0],
+                              "lr_mid": [100.0, 100.0, 100.0, 100.0]}, index=idx)
+        window = evaluate_btc_market_window(frame, now=idx[-1] + pd.Timedelta(minutes=1))
+        self.assertTrue(window["open"])
+        self.assertEqual(window["side"], "BUY")
+        self.assertTrue(market_window_allows_side(window, "BUY"))
+        self.assertFalse(market_window_allows_side(window, "SELL"))
+
+    def test_btc_market_window_sell_requires_above_axis_and_live_rsi_below_signal(self):
+        from scanner import evaluate_btc_market_window
+        idx = pd.date_range("2026-01-01T00:00:00Z", periods=4, freq="1h")
+        frame = pd.DataFrame({"rsi": [60.0, 58.0, 45.0, 43.0],
+                              "rsi_sig": [55.0, 55.0, 50.0, 49.0],
+                              "close": [101.0, 101.0, 102.0, 102.0],
+                              "lr_mid": [100.0] * 4}, index=idx)
+        window = evaluate_btc_market_window(frame, now=idx[-1] + pd.Timedelta(minutes=1))
+        self.assertTrue(window["open"])
+        self.assertEqual(window["side"], "SELL")
+
+    def test_btc_market_window_expires_after_seven_hours(self):
+        from scanner import evaluate_btc_market_window
+        idx = pd.date_range("2026-01-01T00:00:00Z", periods=3, freq="1h")
+        frame = pd.DataFrame({"rsi": [40.0, 42.0, 55.0], "rsi_sig": [45.0, 45.0, 50.0],
+                              "close": [99.0] * 3, "lr_mid": [100.0] * 3}, index=idx)
+        window = evaluate_btc_market_window(frame, now=idx[1] + pd.Timedelta(hours=7, minutes=1))
+        self.assertFalse(window["open"])
+        self.assertIsNone(window["side"])
+
+    def test_btc_opposite_cross_replaces_previous_window_direction(self):
+        from scanner import evaluate_btc_market_window
+        idx = pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="1h")
+        frame = pd.DataFrame({"rsi": [40.0, 42.0, 55.0, 60.0, 43.0],
+                              "rsi_sig": [45.0, 45.0, 50.0, 50.0, 49.0],
+                              "close": [99.0, 99.0, 99.0, 101.0, 101.0],
+                              "lr_mid": [100.0] * 5}, index=idx)
+        window = evaluate_btc_market_window(frame, now=idx[-1] + pd.Timedelta(minutes=1))
+        self.assertTrue(window["open"])
+        self.assertEqual(window["side"], "SELL")
+        self.assertEqual(window["cross_time"], idx[-1].isoformat())
+
+
     def test_up(self):
         self.assertTrue(crossed_up(pd.Series([20, 31]), pd.Series([25, 25]), 1))
 

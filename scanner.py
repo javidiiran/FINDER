@@ -1349,7 +1349,7 @@ def save_state(state):
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=2))
 
 
-def save_candidates(candidates, btc_context=None):
+def save_candidates(candidates, btc_context=None, market_window=None):
     # Last persistence boundary: never write a row whose current RSI ordering
     # contradicts its BUY/SELL direction (including old in-memory rows).
     valid = [
@@ -1358,7 +1358,8 @@ def save_candidates(candidates, btc_context=None):
     ]
     snapshot = {"updated_at_tehran": tehran_now(), "count": len(valid), "candidates": valid,
                 "filter_diagnostics": getattr(save_candidates, "_diagnostics", {}),
-                "btc_context": btc_context or {}}
+                "btc_context": btc_context or {},
+                "market_window": market_window or (btc_context or {}).get("market_window", {})}
     CANDIDATES_FILE.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2))
 
 
@@ -1474,7 +1475,7 @@ async def publish_repo_json(session, path, value, message):
     return None
 
 
-def report_menu_keyboard(symbols=None):
+def report_menu_keyboard(symbols=None, market_window=None):
     """NEXUS-style inline controls: each asset opens its saved details and chart on demand."""
     symbols = list(dict.fromkeys(str(s) for s in (symbols or []) if str(s).startswith("PF_")))
     rows = []
@@ -1490,6 +1491,15 @@ def report_menu_keyboard(symbols=None):
     ])
     rows.append([{"text": "🗂 سیگنال‌های ذخیره‌شده", "callback_data": "report|signals"}])
     rows.append([{"text": "🧹 پاک کردن سیگنال‌های ذخیره‌شده", "callback_data": "report|clear"}])
+    if market_window is None:
+        market_window = load_candidates().get("market_window", {})
+    if isinstance(market_window, dict) and market_window.get("open") and market_window.get("side") == "BUY":
+        window_label = "🟢 وضعیت پنجره بازار | BUY"
+    elif isinstance(market_window, dict) and market_window.get("open") and market_window.get("side") == "SELL":
+        window_label = "🔴 وضعیت پنجره بازار | SELL"
+    else:
+        window_label = "⚪ وضعیت پنجره بازار | بسته"
+    rows.append([{"text": window_label, "callback_data": "report|market_window"}])
     return {"inline_keyboard": rows}
 
 
@@ -1594,6 +1604,75 @@ def latest_rsi_cross_time(d):
     return d.index[index].isoformat() if index is not None else None
 
 
+def evaluate_btc_market_window(d, now=None):
+    """Authorize one BTC direction for at most seven hours after its 1h RSI cross."""
+    closed = {"open": False, "side": None, "cross_time": None, "expires_at": None,
+              "remaining_minutes": 0.0, "age_hours": None,
+              "cross_axis_position": "نامشخص", "reason": "تقاطع معتبر RSI بیت‌کوین موجود نیست"}
+    if d is None or d.empty or len(d) < 2:
+        return closed
+    cross_index = latest_rsi_cross_index(d)
+    if cross_index is None:
+        return closed
+    try:
+        cross, previous = d.iloc[cross_index], d.iloc[cross_index - 1]
+        previous_diff = float(previous["rsi"]) - float(previous["rsi_sig"])
+        current_diff = float(cross["rsi"]) - float(cross["rsi_sig"])
+        price, mid = float(cross["close"]), float(cross["lr_mid"])
+        live_rsi, live_signal = float(d.iloc[-1]["rsi"]), float(d.iloc[-1]["rsi_sig"])
+        cross_at = pd.Timestamp(d.index[cross_index])
+        cross_at = cross_at.tz_localize("UTC") if cross_at.tzinfo is None else cross_at.tz_convert("UTC")
+        current_time = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+        current_time = current_time.tz_localize("UTC") if current_time.tzinfo is None else current_time.tz_convert("UTC")
+        age_hours = (current_time - cross_at).total_seconds() / 3600.0
+        values = (previous_diff, current_diff, price, mid, live_rsi, live_signal, age_hours)
+        if not all(np.isfinite(v) for v in values) or age_hours < 0:
+            return {**closed, "reason": "داده تقاطع یا زمان آن معتبر نیست"}
+        side = "BUY" if previous_diff < 0 < current_diff else ("SELL" if previous_diff > 0 > current_diff else None)
+        axis_ok = price < mid if side == "BUY" else price > mid if side == "SELL" else False
+        relation_ok = live_rsi > live_signal if side == "BUY" else (live_rsi < live_signal if side == "SELL" else False)
+        axis_position = "زیر محور میانی" if price < mid else "بالای محور میانی" if price > mid else "روی محور میانی"
+        expires = cross_at + pd.Timedelta(hours=7)
+        base = {"side": side, "cross_time": cross_at.isoformat(), "expires_at": expires.isoformat(),
+                "age_hours": age_hours, "remaining_minutes": max(0.0, (expires-current_time).total_seconds()/60.0),
+                "cross_axis_position": axis_position,
+                "rsi_relation": "RSI بالاتر از Signal" if live_rsi > live_signal else ("RSI پایین‌تر از Signal" if live_rsi < live_signal else "RSI برابر Signal")}
+        if age_hours > 7.0:
+            return {**closed, **base, "side": None, "reason": "مهلت هفت‌ساعته تقاطع پایان یافته است"}
+        if not axis_ok:
+            return {**closed, **base, "side": None, "reason": "محل تقاطع در سمت مجاز محور میانی LogReg نیست"}
+        if not relation_ok:
+            return {**closed, **base, "side": None, "reason": "موقعیت فعلی RSI و Signal تقاطع را تأیید نمی‌کند"}
+        return {**closed, **base, "open": True, "side": side, "reason": "پنجره هفت‌ساعته معتبر است"}
+    except (KeyError, TypeError, ValueError, IndexError):
+        return {**closed, "reason": "اطلاعات RSI یا LogReg بیت‌کوین ناقص است"}
+
+
+def market_window_allows_side(window, side):
+    return bool(isinstance(window, dict) and window.get("open") is True
+                and window.get("side") == side and side in ("BUY", "SELL"))
+
+
+def format_market_window_report(window):
+    window = window if isinstance(window, dict) else {}
+    if window.get("open") and window.get("side") == "BUY":
+        label = "🟢 پنجره صعودی باز است | فقط BUY مجاز"
+    elif window.get("open") and window.get("side") == "SELL":
+        label = "🔴 پنجره نزولی باز است | فقط SELL مجاز"
+    else:
+        label = "⚪ پنجره بازار بسته است"
+    return (
+        "📊 وضعیت پنجره بازار بیت‌کوین | 1h\n" + label + "\n"
+        + f"جهت مجاز: {window.get('side') or 'هیچ‌کدام'}\n"
+        + f"زمان تقاطع: {window.get('cross_time') or 'ناموجود'}\n"
+        + f"پایان اعتبار: {window.get('expires_at') or 'ناموجود'}\n"
+        + f"زمان باقی‌مانده: {float(window.get('remaining_minutes') or 0):.0f} دقیقه\n"
+        + f"موقعیت تقاطع: {window.get('cross_axis_position', 'نامشخص')}\n"
+        + f"موقعیت فعلی: {window.get('rsi_relation', 'نامشخص')}\n"
+        + f"علت: {window.get('reason', 'نامشخص')}"
+    )
+
+
 def build_btc_signal_context(d, technical_rating=None):
     result = {
         'btc_rsi_direction': 'نامشخص',
@@ -1684,6 +1763,7 @@ def build_btc_signal_context(d, technical_rating=None):
     except (KeyError, TypeError, ValueError):
         pass
     cross_index = latest_rsi_cross_index(d)
+    result['market_window'] = evaluate_btc_market_window(d)
     if cross_index is not None:
         result['btc_rsi_cross_time'] = d.index[cross_index].isoformat()
         try:
@@ -2044,7 +2124,7 @@ async def handle_report_callback(session, state, action):
         await telegram(session, "عملیات پاک کردن لغو شد.", report_menu_keyboard())
 
 
-async def scan_hourly_symbol(session, sem, symbol, state, market_prices=None, technical_ratings=None):
+async def scan_hourly_symbol(session, sem, symbol, state, market_prices=None, technical_ratings=None, market_window=None):
     async with sem:
         try:
             frame = await candles(session, symbol, "1h", LOOKBACK + 35)
@@ -2077,6 +2157,8 @@ async def scan_hourly_symbol(session, sem, symbol, state, market_prices=None, te
                 require_rsi=False, require_macd=False,
             )
             if not setup or not setup.get("eligible"):
+                return None
+            if not market_window_allows_side(market_window, setup.get("side")):
                 return None
             # Keep the RSI-cross setup for three hours even before a box touch.
             # Afterwards require a live box touch and both directional triggers
@@ -2201,8 +2283,10 @@ def calculate_trade_plan(side, entry, hourly_last10, lr_mid, lr_slope_log):
     }
 
 
-async def check_entry(session, sem, candidate, market_prices=None):
+async def check_entry(session, sem, candidate, market_prices=None, market_window=None):
     symbol, side = candidate["symbol"], candidate["side"]
+    if not market_window_allows_side(market_window, side):
+        return None
     async with sem:
         try:
             frame1, frame15, frame5 = await asyncio.gather(
@@ -2462,8 +2546,9 @@ async def main():
                 logging.warning('BTC 1h signal context unavailable: %s', exc)
                 btc_hourly = build_btc_signal_context(None, ratings.get('PF_XBTUSD', {}))
             state["filter_diagnostics"] = {}
+            market_window = (btc_hourly or {}).get("market_window", {})
             hourly = await asyncio.gather(*(
-                scan_hourly_symbol(session, sem, s, state, market_prices, ratings) for s in symbols
+                scan_hourly_symbol(session, sem, s, state, market_prices, ratings, market_window) for s in symbols
             ))
             filter_summary = summarize_filter_diagnostics(state.get("filter_diagnostics", {}))
             for side in ("BUY", "SELL"):
@@ -2477,7 +2562,7 @@ async def main():
             )
             candidates = await refresh_candidate_triggers(session, sem, candidates)
             save_candidates._diagnostics = filter_summary
-            save_candidates(candidates, btc_hourly)
+            save_candidates(candidates, btc_hourly, market_window)
             snapshot = load_candidates()
             snapshot_signature = "|".join(
                 f"{c.get('symbol')}:{c.get('side')}:{c.get('setup_time')}:{c.get('zone_low')}:{c.get('zone_high')}"
@@ -2502,13 +2587,13 @@ async def main():
                 if item.get("symbol") not in signal_symbols
             )
             entries = await asyncio.gather(
-                *(check_entry(session, sem, c, market_prices) for c in signal_pool)
+                *(check_entry(session, sem, c, market_prices, market_window) for c in signal_pool)
             )
             daily_top10_symbols = {
                 item.get("symbol") for item in candidates if item.get("symbol")
             }
             for entry in entries:
-                if not entry:
+                if not entry or not market_window_allows_side(market_window, entry.get("side")):
                     continue
                 # Preserve the daily Top-10 marker in the archived report metadata.
                 entry["daily_top10"] = entry.get("symbol") in daily_top10_symbols
