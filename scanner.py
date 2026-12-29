@@ -1691,7 +1691,8 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
                 pending.append({"type": "closed", "window": dict(active)})
                 state["active_market_window"] = None
                 active = None
-            if axis_ok:
+            within_window_lifetime = now < cross_at + pd.Timedelta(hours=7)
+            if axis_ok and within_window_lifetime:
                 if active:
                     active["ended_at"] = cross_id
                     active["close_reason"] = "تقاطع جدید هم‌جهت؛ شروع بازه هفت‌ساعته جدید"
