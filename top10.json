@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2026-12-29 23:14:39",
+  "updated_at_tehran": "2026-12-29 23:16:49",
   "count": 0,
   "candidates": [],
   "filter_diagnostics": {
@@ -17,9 +17,9 @@
       "macd_aligned": 4,
       "macd_opposed": 1,
       "macd_unknown": 0,
-      "technical_rating_aligned": 0,
-      "technical_rating_opposed": 0,
-      "technical_rating_unknown": 83,
+      "technical_rating_aligned": 11,
+      "technical_rating_opposed": 55,
+      "technical_rating_unknown": 17,
       "all_oscillator_filters_pass": 4
     },
     "SELL": {
@@ -36,9 +36,9 @@
       "macd_aligned": 8,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 0,
-      "technical_rating_opposed": 0,
-      "technical_rating_unknown": 112,
+      "technical_rating_aligned": 85,
+      "technical_rating_opposed": 7,
+      "technical_rating_unknown": 20,
       "all_oscillator_filters_pass": 8
     }
   },
@@ -64,12 +64,12 @@
     "btc_macd_hist_slope": -6.048969818003286,
     "btc_macd_zero_position": "منفی",
     "btc_technical_ratings_all": {
-      "5m": null,
-      "15m": null,
-      "30m": null,
-      "1h": null,
-      "4h": null,
-      "1d": null
+      "5m": "BEARISH",
+      "15m": "BEARISH",
+      "30m": "BEARISH",
+      "1h": "BEARISH",
+      "4h": "BEARISH",
+      "1d": "BEARISH"
     },
     "market_window": {
       "open": false,
@@ -84,12 +84,12 @@
       "history_24h": [],
       "btc_lr_mid_slope_pct": 0.032756872091943556,
       "btc_technical_ratings_all": {
-        "5m": null,
-        "15m": null,
-        "30m": null,
-        "1h": null,
-        "4h": null,
-        "1d": null
+        "5m": "BEARISH",
+        "15m": "BEARISH",
+        "30m": "BEARISH",
+        "1h": "BEARISH",
+        "4h": "BEARISH",
+        "1d": "BEARISH"
       }
     }
   },
@@ -106,12 +106,12 @@
     "history_24h": [],
     "btc_lr_mid_slope_pct": 0.032756872091943556,
     "btc_technical_ratings_all": {
-      "5m": null,
-      "15m": null,
-      "30m": null,
-      "1h": null,
-      "4h": null,
-      "1d": null
+      "5m": "BEARISH",
+      "15m": "BEARISH",
+      "30m": "BEARISH",
+      "1h": "BEARISH",
+      "4h": "BEARISH",
+      "1d": "BEARISH"
     }
   }
 }
