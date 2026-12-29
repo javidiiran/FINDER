@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2026-12-29 23:58:27",
+  "updated_at_tehran": "2026-12-30 00:02:22",
   "count": 0,
   "candidates": [],
   "filter_diagnostics": {
@@ -17,8 +17,8 @@
       "macd_aligned": 4,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 14,
-      "technical_rating_opposed": 51,
+      "technical_rating_aligned": 13,
+      "technical_rating_opposed": 52,
       "technical_rating_unknown": 17,
       "all_oscillator_filters_pass": 4
     },
@@ -36,8 +36,8 @@
       "macd_aligned": 13,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 80,
-      "technical_rating_opposed": 13,
+      "technical_rating_aligned": 82,
+      "technical_rating_opposed": 11,
       "technical_rating_unknown": 20,
       "all_oscillator_filters_pass": 13
     }
