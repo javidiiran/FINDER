@@ -1,0 +1,2180 @@
+import unittest
+import pandas as pd
+
+from scanner import crossed_up, crossed_down, rank_candidates
+
+
+class ListenerStateMergeTests(unittest.TestCase):
+    def test_archive_clear_preserves_latest_scanner_state_and_dedup_keys(self):
+        from telegram_listener import merge_cleared_state
+        current = {
+            "active_setups": {"PF_NEW": {"side": "BUY"}},
+            "saved_signals": [{"signal_key": "new-signal"}],
+            "sent_signal_keys": ["old-key", "new-key"],
+            "telegram_offset": 75,
+        }
+        requested = {
+            "active_setups": {},
+            "saved_signals": [],
+            "saved_signals_cleared_at": "2026-12-28T10:00:00+00:00",
+            "sent_signal_keys": ["old-key"],
+        }
+        merged = merge_cleared_state(current, requested)
+        self.assertEqual(merged["active_setups"], current["active_setups"])
+        self.assertEqual(merged["saved_signals"], [])
+        self.assertEqual(merged["sent_signal_keys"], ["new-key", "old-key"])
+        self.assertEqual(merged["telegram_offset"], 75)
+        self.assertEqual(merged["saved_signals_cleared_at"], requested["saved_signals_cleared_at"])
+
+
+class SMCFreshBreakoutTests(unittest.TestCase):
+    def test_only_latest_closed_candle_can_be_a_fresh_first_breakout(self):
+        from smc_breakout import Candle, OrderBlock, first_post_creation_breakout
+        block = OrderBlock(bar_high=101.0, bar_low=99.0, bias=1,
+                           source_index=0, created_index=0)
+        candles = [
+            Candle(1, 100, 101, 99, 100),
+            Candle(2, 101, 103, 100, 102),
+            Candle(3, 102, 104, 101, 103),
+        ]
+        self.assertIsNone(first_post_creation_breakout(block, candles))
+        self.assertEqual(first_post_creation_breakout(block, candles[:2]), (1, "BUY"))
+
+    def test_sell_first_breakout_on_latest_closed_candle_is_fresh(self):
+        from smc_breakout import Candle, OrderBlock, first_post_creation_breakout
+        block = OrderBlock(bar_high=101.0, bar_low=99.0, bias=-1,
+                           source_index=0, created_index=0)
+        candles = [
+            Candle(1, 100, 101, 99, 100),
+            Candle(2, 100, 100, 97, 98),
+        ]
+        self.assertEqual(first_post_creation_breakout(block, candles), (1, "SELL"))
+
+
+class CrossTests(unittest.TestCase):
+    def test_up(self):
+        self.assertTrue(crossed_up(pd.Series([20, 31]), pd.Series([25, 25]), 1))
+
+    def test_down(self):
+        self.assertTrue(crossed_down(pd.Series([31, 20]), pd.Series([25, 25]), 1))
+
+    def test_no_false_up(self):
+        self.assertFalse(crossed_up(pd.Series([30, 31]), pd.Series([25, 25]), 1))
+
+    def test_rank_by_equal_weight_scores_and_limit_ten(self):
+        rows = [
+            {"symbol": f"PF_{i}", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": float(i + 1),
+             "distance_from_24h_extreme_pct": float(15 - i)}
+            for i in range(15)
+        ]
+        ranked = rank_candidates([{**x, "macd_value": 0.6 if x["side"] == "BUY" else 0.4, "macd_signal": 0.4 if x["side"] == "BUY" else 0.6, "macd_hist_slope": 0.1 if x["side"] == "BUY" else -0.1} for x in rows], 10)
+        self.assertEqual(len(ranked), 10)
+        self.assertEqual(ranked[0]["symbol"], "PF_14")
+        self.assertEqual(ranked[-1]["symbol"], "PF_5")
+        self.assertAlmostEqual(ranked[0]["average_score"], 100.0)
+
+    def test_buy_proximity_uses_distance_from_24h_low(self):
+        rows = [
+            {"symbol": "PF_NEAR", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 1.0, "distance_from_24h_extreme_pct": 0.2},
+            {"symbol": "PF_FAR", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 1.0, "distance_from_24h_extreme_pct": 2.0},
+        ]
+        ranked = rank_candidates([{**x, "macd_value": 0.6 if x["side"] == "BUY" else 0.4, "macd_signal": 0.4 if x["side"] == "BUY" else 0.6, "macd_hist_slope": 0.1 if x["side"] == "BUY" else -0.1} for x in rows])
+        scores = {x["symbol"]: x["proximity_score"] for x in ranked}
+        self.assertGreater(scores["PF_NEAR"], scores["PF_FAR"])
+
+    def test_sell_proximity_uses_distance_from_24h_high(self):
+        rows = [
+            {"symbol": "PF_NEAR_HIGH", "side": "SELL", "rsi_value": 45.0, "rsi_signal": 50.0, "rank_score": 1.0, "distance_from_24h_extreme_pct": 0.2},
+            {"symbol": "PF_FAR_HIGH", "side": "SELL", "rsi_value": 45.0, "rsi_signal": 50.0, "rank_score": 1.0, "distance_from_24h_extreme_pct": 2.0},
+        ]
+        ranked = rank_candidates([{**x, "macd_value": 0.6 if x["side"] == "BUY" else 0.4, "macd_signal": 0.4 if x["side"] == "BUY" else 0.6, "macd_hist_slope": 0.1 if x["side"] == "BUY" else -0.1} for x in rows])
+        scores = {x["symbol"]: x["proximity_score"] for x in ranked}
+        self.assertGreater(scores["PF_NEAR_HIGH"], scores["PF_FAR_HIGH"])
+
+    def test_sell_more_negative_logreg_slope_gets_higher_directional_score(self):
+        rows = [
+            {"symbol": "PF_WEAK_SELL", "side": "SELL", "rsi_value": 45.0, "rsi_signal": 50.0, "rank_score": 0.2, "logreg_slope_pct": -0.2, "distance_from_24h_extreme_pct": 1.0},
+            {"symbol": "PF_STRONG_SELL", "side": "SELL", "rsi_value": 45.0, "rsi_signal": 50.0, "rank_score": 1.2, "logreg_slope_pct": -1.2, "distance_from_24h_extreme_pct": 1.0},
+        ]
+        ranked = rank_candidates([{**x, "macd_value": 0.6 if x["side"] == "BUY" else 0.4, "macd_signal": 0.4 if x["side"] == "BUY" else 0.6, "macd_hist_slope": 0.1 if x["side"] == "BUY" else -0.1} for x in rows])
+        scores = {x["symbol"]: x["slope_score"] for x in ranked}
+        self.assertGreater(scores["PF_STRONG_SELL"], scores["PF_WEAK_SELL"])
+
+    def test_buy_more_positive_logreg_slope_gets_higher_directional_score(self):
+        rows = [
+            {"symbol": "PF_WEAK_BUY", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 0.2, "logreg_slope_pct": 0.2, "distance_from_24h_extreme_pct": 1.0},
+            {"symbol": "PF_STRONG_BUY", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 1.2, "logreg_slope_pct": 1.2, "distance_from_24h_extreme_pct": 1.0},
+        ]
+        ranked = rank_candidates([{**x, "macd_value": 0.6 if x["side"] == "BUY" else 0.4, "macd_signal": 0.4 if x["side"] == "BUY" else 0.6, "macd_hist_slope": 0.1 if x["side"] == "BUY" else -0.1} for x in rows])
+        scores = {x["symbol"]: x["slope_score"] for x in ranked}
+        self.assertGreater(scores["PF_STRONG_BUY"], scores["PF_WEAK_BUY"])
+
+    def test_rank_uses_equal_weight_for_proximity_and_slope(self):
+        rows = [
+            {"symbol": "PF_A", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 1.0, "distance_from_24h_extreme_pct": 0.0},
+            {"symbol": "PF_B", "side": "SELL", "rsi_value": 45.0, "rsi_signal": 50.0, "rank_score": 2.0, "distance_from_24h_extreme_pct": 1.0},
+            {"symbol": "PF_C", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 3.0, "distance_from_24h_extreme_pct": 2.0},
+            {"symbol": "PF_D", "side": "SELL", "rsi_value": 45.0, "rsi_signal": 50.0, "rank_score": 4.0, "distance_from_24h_extreme_pct": 3.0},
+        ]
+        ranked = rank_candidates([{**x, "macd_value": 0.6 if x["side"] == "BUY" else 0.4, "macd_signal": 0.4 if x["side"] == "BUY" else 0.6, "macd_hist_slope": 0.1 if x["side"] == "BUY" else -0.1} for x in rows])
+        self.assertTrue(all(abs(x["average_score"] - 50.0) < 1e-9 for x in ranked))
+
+    def test_entry_is_blocked_without_touching_the_fixed_box_even_in_first_hours(self):
+        from scanner import update_active_setups, entry_zone_allowed
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "identity": "BUY:r",
+            "box_created_at": (now - pd.Timedelta(hours=2)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        setup = update_active_setups(state, None, "PF_TEST", 110.0, 1.0, now=now)
+        self.assertTrue(setup["eligible"])
+        self.assertFalse(setup["in_zone"])
+        self.assertFalse(entry_zone_allowed(setup, 100.0, now))
+
+    def test_box_touch_controls_eligibility_state_but_box_remains_listed(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        base = {
+            "side": "SELL", "rsi_value": 45.0, "rsi_signal": 50.0, "identity": "SELL:r",
+            "box_created_at": (now - pd.Timedelta(hours=4)).isoformat(),
+            "zone_low": 109.0, "zone_high": 111.0,
+        }
+        state = {"active_setups": {"PF_TEST": dict(base)}}
+        outside = update_active_setups(state, None, "PF_TEST", 100.0, -1.0, now=now)
+        self.assertTrue(outside["eligible"])
+        self.assertFalse(outside["in_zone"])
+        state["active_setups"]["PF_TEST"] = dict(base)
+        inside = update_active_setups(state, None, "PF_TEST", 110.0, -1.0, now=now)
+        self.assertTrue(inside["in_zone"])
+        self.assertTrue(inside["signal_valid"])
+
+    def test_entry_requires_current_and_entry_price_inside_box_at_any_time(self):
+        from scanner import entry_zone_allowed
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        candidate = {
+            "box_created_at": (now - pd.Timedelta(hours=4)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0, "last_price": 100.0,
+        }
+        self.assertTrue(entry_zone_allowed(candidate, 100.5, now))
+        self.assertFalse(entry_zone_allowed(candidate, 102.0, now))
+        candidate["last_price"] = 102.0
+        self.assertFalse(entry_zone_allowed(candidate, 100.5, now))
+
+    def test_entry_window_is_24h_from_box_creation_without_rsi_recross(self):
+        from scanner import entry_zone_allowed
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        active = {
+            "box_created_at": (now - pd.Timedelta(hours=23, minutes=59)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0, "last_price": 100.0,
+        }
+        self.assertTrue(entry_zone_allowed(active, 100.0, now))
+        expired = dict(active, box_created_at=(now - pd.Timedelta(hours=24)).isoformat())
+        self.assertFalse(entry_zone_allowed(expired, 100.0, now))
+
+    def test_entry_rejects_missing_or_invalid_box_creation_time(self):
+        from scanner import entry_zone_allowed
+        candidate = {"zone_low": 99.0, "zone_high": 101.0, "last_price": 100.0}
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        self.assertFalse(entry_zone_allowed(candidate, 100.0, now))
+        candidate["box_created_at"] = "not-a-timestamp"
+        self.assertFalse(entry_zone_allowed(candidate, 100.0, now))
+
+    def test_setup_and_box_expire_after_34_hours(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-02T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "identity": "BUY:r",
+            "box_created_at": (now - pd.Timedelta(hours=34)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        self.assertIsNone(update_active_setups(state, None, "PF_TEST", 100.0, 1.0, now=now))
+        self.assertNotIn("PF_TEST", state["active_setups"])
+
+    def test_missing_box_does_not_make_setup_eligible(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "identity": "BUY:r",
+            "box_created_at": (now - pd.Timedelta(minutes=40)).isoformat(),
+        }}}
+        setup = update_active_setups(state, None, "PF_TEST", 100.0, 1.0, now=now)
+        self.assertFalse(setup["eligible"])
+        self.assertFalse(setup["signal_valid"])
+
+    def test_same_cross_can_attach_its_first_valid_box_later_without_replacing_one(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-12-28T12:00:00Z")
+        state = {"active_setups": {
+            "PF_TESTUSD": {
+                "side": "BUY", "rsi_cross": "2026-12-28T10:00:00+00:00",
+                "setup_time": "2026-12-28T10:00:00+00:00",
+                "identity": "BUY:2026-12-28T10:00:00+00:00",
+                "box_created_at": "2026-12-28T10:00:00+00:00",
+                "zone_low": None, "zone_high": None,
+            }
+        }}
+        detected = {
+            "side": "BUY", "rsi_cross": "2026-12-28T10:00:00+00:00",
+            "setup_time": "2026-12-28T10:00:00+00:00",
+            "zone_low": 98.0, "zone_high": 99.0, "zone_level": 98.5,
+            "zone_source": "last_10x1h_support",
+            "zone_created_at": "2026-12-28T12:00:00+00:00",
+        }
+        result = update_active_setups(
+            state, detected, "PF_TESTUSD", 98.5, 0.2, now=now
+        )
+        self.assertEqual((result["zone_low"], result["zone_high"]), (98.0, 99.0))
+        self.assertEqual(result["box_created_at"], detected["zone_created_at"])
+        detected["zone_low"], detected["zone_high"] = 97.0, 98.0
+        again = update_active_setups(
+            state, detected, "PF_TESTUSD", 97.5, 0.2, now=now + pd.Timedelta(minutes=1)
+        )
+        self.assertEqual((again["zone_low"], again["zone_high"]), (98.0, 99.0))
+
+
+    def test_fixed_box_stays_in_memory_through_logreg_reversal_until_34h_expiry(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "identity": "BUY:fixed", "setup_time": "2026-01-01T08:00:00Z",
+            "box_created_at": "2026-01-01T08:00:00Z",
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        blocked = update_active_setups(state, None, "PF_TEST", 110.0, -0.1, now=now)
+        self.assertIsNone(blocked)
+        self.assertIn("PF_TEST", state["active_setups"])
+        self.assertEqual(
+            (state["active_setups"]["PF_TEST"]["zone_low"],
+             state["active_setups"]["PF_TEST"]["zone_high"]),
+            (99.0, 101.0),
+        )
+        self.assertFalse(state["active_setups"]["PF_TEST"]["directional_setup_active"])
+
+        returned = update_active_setups(
+            state, None, "PF_TEST", 100.0, 0.1,
+            now=now + pd.Timedelta(hours=1),
+        )
+        self.assertIsNotNone(returned)
+        self.assertTrue(returned["directional_setup_active"])
+        self.assertTrue(returned["in_zone"])
+        self.assertEqual((returned["zone_low"], returned["zone_high"]), (99.0, 101.0))
+
+    def test_active_box_survives_temporary_exit_and_allows_reentry(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {}
+        setup = {
+            "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 1.0,
+            "rsi_cross": "rsi-time", "setup_time": "2026-01-01T10:00:00+00:00",
+            "zone_created_at": "2026-01-01T10:00:00+00:00",
+            "zone_low": 99.0, "zone_high": 101.0, "zone_source": "last_10x1h_support",
+        }
+        first = update_active_setups(state, setup, "PF_TEST", 100.0, 1.0, now=now)
+        self.assertTrue(first["in_zone"])
+        outside = update_active_setups(state, None, "PF_TEST", 102.0, 1.0, now=now)
+        self.assertFalse(outside["in_zone"])
+        returned = update_active_setups(state, None, "PF_TEST", 100.5, 1.0, now=now)
+        self.assertTrue(returned["in_zone"])
+        self.assertEqual(returned["zone_low"], 99.0)
+        self.assertEqual(returned["zone_high"], 101.0)
+
+    def test_live_top10_admission_does_not_require_box_touch(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "identity": "BUY:old", "rsi_cross": "rsi-time",
+            "macd_cross": "macd-time",
+            "box_created_at": (now - pd.Timedelta(hours=1)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        outside = update_active_setups(
+            state, None, "PF_TEST", 102.0, 0.2,
+            rsi_value=60.0, rsi_signal=50.0, macd_value=1.0, macd_signal=0.5,
+            require_rsi=True, require_macd=False, now=now,
+        )
+        self.assertIsNotNone(outside)
+        self.assertFalse(outside["in_zone"])
+        self.assertTrue(outside["eligible"])
+        inside = update_active_setups(
+            state, None, "PF_TEST", 100.0, 0.2,
+            rsi_value=60.0, rsi_signal=50.0, macd_value=1.0, macd_signal=0.5,
+            require_rsi=True, require_macd=False, now=now,
+        )
+        self.assertIsNotNone(inside)
+        self.assertTrue(inside["in_zone"])
+    def test_box_is_retained_for_34h_even_after_price_break_or_slope_flip(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "identity": "BUY:r",
+            "box_created_at": (now - pd.Timedelta(hours=30)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0, "zone_source": "last_10x1h_support",
+        }}}
+        broken = update_active_setups(state, None, "PF_TEST", 97.9, -0.1, now=now)
+        self.assertIsNone(broken)
+        self.assertIn("PF_TEST", state["active_setups"])
+        self.assertFalse(state["active_setups"]["PF_TEST"]["directional_setup_active"])
+
+        # The same fixed box must be removed exactly at its 34h lifetime,
+        # even while the directional slope remains reversed.
+        expired = update_active_setups(
+            state, None, "PF_TEST", 97.9, -0.1,
+            now=now + pd.Timedelta(hours=4),
+        )
+        self.assertIsNone(expired)
+        self.assertNotIn("PF_TEST", state["active_setups"])
+
+    def test_latest_message_keyboard_contains_all_report_actions_and_chart_shortcuts(self):
+        from scanner import report_menu_keyboard
+        keyboard = report_menu_keyboard(["PF_TEST"])
+        self.assertIn("inline_keyboard", keyboard)
+        self.assertNotIn("keyboard", keyboard)
+        buttons = [button for row in keyboard["inline_keyboard"] for button in row]
+        callbacks = [button["callback_data"] for button in buttons]
+        self.assertIn("asset|PF_TEST", callbacks)
+        self.assertIn("report|top10", callbacks)
+        self.assertEqual(buttons[0]["text"], "📈 ارز | TEST")
+        self.assertIn("report|signals", callbacks)
+        self.assertIn("report|clear", callbacks)
+        self.assertIsNotNone(report_menu_keyboard())
+
+    def test_hourly_detection_uses_positive_slope_below_midline_for_buy(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [0.2] * 400,
+            "rsi": [30.0] * 400, "rsi_sig": [35.0] * 400,
+            "macd": [-2.0] * 400, "macd_sig": [-1.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.4], "macd_hist_slope": [0.0] * 399 + [0.1],
+            "close": [99.0] * 400,
+        }, index=index)
+        d.loc[index[-1], "rsi"] = 40.0
+        # No MACD/Signal cross; MACD also remains below Signal. The rising
+        # line between the final two histogram tips alone must pass the filter.
+        d.loc[index[-1], "macd"] = -2.0
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [99.0] * 400}))
+        self.assertEqual(result["side"], "BUY")
+        self.assertGreater(result["rank_score"], 0)
+
+    def test_hourly_detection_uses_negative_slope_and_macd_bearish_alignment_for_sell(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [-0.2] * 400,
+            "rsi": [70.0] * 400, "rsi_sig": [65.0] * 400,
+            "macd": [2.0] * 400, "macd_sig": [1.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.6], "macd_hist_slope": [0.0] * 399 + [-0.1],            "close": [101.0] * 400,
+        }, index=index)
+        d.loc[index[-1], "rsi"] = 60.0
+        # No MACD/Signal cross and the lines remain opposite the SELL direction.
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [101.0] * 400}))
+        self.assertEqual(result["side"], "SELL")
+        self.assertLess(result["rank_score"], 1.0)
+
+    def test_hourly_detection_rejects_sell_cross_below_midline(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [-0.2] * 400,
+            "rsi": [70.0] * 400, "rsi_sig": [65.0] * 400,
+            "macd": [2.0] * 400, "macd_sig": [1.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.6], "macd_hist_slope": [0.0] * 399 + [-0.1],
+            "close": [99.0] * 400,
+        }, index=index)
+        d.loc[index[-1], "rsi"] = 60.0
+        d.loc[index[-1], "macd"] = 1.0
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [99.0] * 400}))
+        self.assertIsNone(result)
+
+    def test_buy_rejects_rsi_cross_down_even_when_other_filters_align(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [0.2] * 400,
+            "rsi": [40.0] * 400, "rsi_sig": [35.0] * 400,
+            "macd": [1.0] * 400, "macd_sig": [0.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.4], "macd_hist_slope": [0.0] * 399 + [0.1],
+            "close": [99.0] * 400,
+        }, index=index)
+        d.loc[index[-1], "rsi"] = 30.0
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [99.0] * 400}))
+        self.assertIsNone(result)
+
+    def test_buy_rejects_if_rsi_lines_no_longer_bullishly_aligned_after_up_cross(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [0.2] * 400,
+            "rsi": [30.0] * 400, "rsi_sig": [35.0] * 400,
+            "macd": [1.0] * 400, "macd_sig": [0.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.4], "macd_hist_slope": [0.0] * 399 + [0.1],
+            "close": [99.0] * 400,
+        }, index=index)
+        d.loc[index[-2], "rsi"] = 40.0  # valid bullish cross
+        d.loc[index[-1], "rsi"] = 30.0  # latest ordering has turned bearish
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [99.0] * 400}))
+        self.assertIsNone(result)
+
+    def test_sell_rejects_if_rsi_lines_no_longer_bearishly_aligned_after_down_cross(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [-0.2] * 400,
+            "rsi": [70.0] * 400, "rsi_sig": [65.0] * 400,
+            "macd": [-1.0] * 400, "macd_sig": [-0.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.6],
+            "close": [101.0] * 400,
+        }, index=index)
+        d.loc[index[-2], "rsi"] = 60.0  # valid bearish cross
+        d.loc[index[-1], "rsi"] = 70.0  # latest ordering has turned bullish
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [101.0] * 400}))
+        self.assertIsNone(result)
+
+    def test_sell_rejects_rsi_cross_up_even_when_other_filters_align(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [-0.2] * 400,
+            "rsi": [60.0] * 400, "rsi_sig": [65.0] * 400,
+            "macd": [-1.0] * 400, "macd_sig": [-0.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.6], "macd_hist_slope": [0.0] * 399 + [-0.1],
+            "close": [101.0] * 400,
+        }, index=index)
+        d.loc[index[-1], "rsi"] = 70.0
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [101.0] * 400}))
+        self.assertIsNone(result)
+
+    def test_hourly_detection_accepts_histogram_slope_without_a_recent_macd_cross(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [0.2] * 400,
+            "rsi": [30.0] * 399 + [40.0], "rsi_sig": [35.0] * 400,
+            "macd": [-1.0] * 400, "macd_sig": [-1.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.4],
+            "macd_hist_slope": [0.0] * 399 + [0.1],
+            "close": [99.0] * 400,
+        }, index=index)
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [99.0] * 400}))
+        self.assertIsNotNone(result)
+
+    def test_buy_histogram_slope_is_accepted_regardless_of_macd_zero_axis(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [0.2] * 400,
+            "rsi": [30.0] * 399 + [40.0], "rsi_sig": [35.0] * 400,
+            "macd": [0.1] * 399 + [1.0], "macd_sig": [0.5] * 400,
+            "macd_hist": [-0.5] * 399 + [0.5], "macd_hist_slope": [0.0] * 399 + [1.0],
+            "close": [99.0] * 400,
+        }, index=index)
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [99.0] * 400}))
+        self.assertIsNotNone(result)
+
+    def test_sell_histogram_slope_is_accepted_regardless_of_macd_zero_axis(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [-0.2] * 400,
+            "rsi": [70.0] * 399 + [60.0], "rsi_sig": [65.0] * 400,
+            "macd": [-1.0] * 399 + [-2.0], "macd_sig": [-1.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-1.0], "macd_hist_slope": [0.0] * 399 + [-0.5],
+            "close": [101.0] * 400,
+        }, index=index)
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [101.0] * 400}))
+        self.assertIsNotNone(result)
+
+    def test_hourly_diagnostic_uses_histogram_slope_without_macd_line_order(self):
+        from scanner import hourly_filter_diagnostic
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_slope_pct": [0.2] * 400,
+            "rsi": [30.0] * 399 + [40.0],
+            "rsi_sig": [35.0] * 400,
+            "macd": [-2.0] * 400,
+            "macd_sig": [-1.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.4],
+            "close": [99.0] * 400,
+            "lr_mid": [100.0] * 400,
+        }, index=index)
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["macd_position"], "aligned")
+
+    def test_hourly_detection_accepts_opposite_macd_line_alignment_when_histogram_slope_agrees(self):
+        from unittest.mock import patch
+        from scanner import detect_hourly
+        index = pd.date_range("2026-01-01", periods=400, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "lr_mid": [100.0] * 400, "lr_slope_pct": [0.2] * 400,
+            "rsi": [30.0] * 400, "rsi_sig": [35.0] * 400,
+            "macd": [-2.0] * 400, "macd_sig": [-1.5] * 400,
+            "macd_hist": [-0.5] * 399 + [-0.4], "macd_hist_slope": [0.0] * 399 + [0.1],
+            "close": [99.0] * 400,
+        }, index=index)
+        d.loc[index[-1], "rsi"] = 40.0
+        with patch("scanner.indicators", return_value=d), patch("scanner.build_price_zone", return_value=None):
+            result = detect_hourly(pd.DataFrame({"close": [99.0] * 400}))
+        self.assertIsNotNone(result)
+
+    def test_active_setup_migrates_legacy_macd_cross_without_resetting_smc_zone(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "identity": "BUY:rsi-time:macd-time",
+            "rsi_cross": "rsi-time",
+            "setup_time": "2026-01-01T10:00:00+00:00",
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        detected = {
+            "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rsi_cross": "rsi-time",
+            "setup_time": "2026-01-01T09:00:00+00:00",
+            "macd_value": -1.0, "macd_signal": -1.5,
+            "macd_direction": "BUY",
+        }
+        migrated = update_active_setups(state, detected, "PF_TEST", 100.0, 0.2, now=now)
+        self.assertEqual(migrated["identity"], "BUY:rsi-time")
+        self.assertEqual(migrated["setup_time"], detected["setup_time"])
+        self.assertEqual((migrated["zone_low"], migrated["zone_high"]), (99.0, 101.0))
+        self.assertEqual(migrated["macd_value"], -1.0)
+        self.assertEqual(migrated["macd_signal"], -1.5)
+
+    def test_asset_detail_uses_the_saved_top10_candidate(self):
+        from scanner import format_candidate_detail
+        snapshot = {
+            "updated_at_tehran": "2026-12-28 12:00:00",
+            "count": 1,
+            "candidates": [{
+                "symbol": "PF_TEST", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 0.8,
+                "last_price": 100.0, "lr_mid": 101.0,
+                "rsi_cross": "rsi-time", "macd_cross": "macd-time",
+                "zone_low": 99.0, "zone_high": 101.0,
+            }],
+        }
+        report = format_candidate_detail(snapshot["candidates"][0], snapshot)
+        self.assertIn("PF_TEST", report)
+        self.assertIn("BUY", report)
+        self.assertIn("99 تا 101", report)
+        self.assertIn("نزدیکی به کف", report)
+        self.assertNotIn("نزدیکی به سقف", report)
+        self.assertIn("rsi-time", report)
+
+    def test_saved_signal_keeps_original_tp_sl_and_deduplicates(self):
+        from scanner import archive_signal, format_saved_signal
+        state = {}
+        signal = {
+            "symbol": "PF_TEST", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "price": 100.0,
+            "stop_loss": 95.0, "tp_24h": 112.0,
+            "stop_distance_pct": 5.0, "leverage": 6.0,
+            "risk_reward": 2.4, "zone_low": 99.0, "zone_high": 101.0,
+            "rank_score": 0.8, "trigger_15m": "t15", "trigger_5m": "t5",
+        }
+        self.assertTrue(archive_signal(state, signal, "unique-key"))
+        self.assertFalse(archive_signal(state, signal, "unique-key"))
+        saved = state["saved_signals"][0]
+        self.assertEqual(saved["stop_loss"], 95.0)
+        self.assertEqual(saved["tp_24h"], 112.0)
+        report = format_saved_signal(saved, 1)
+        self.assertIn("🟢🟢 PF_TEST", report)
+        self.assertIn("صدور: 100", report)
+        self.assertIn("SL: 95", report)
+        self.assertIn("TP: 112", report)
+        self.assertIn("۱ساعت: —", report)
+        self.assertIn("اولین برخورد: ⏳ هنوز هیچ‌کدام لمس نشده", report)
+
+    def test_buy_plan_uses_lowest_of_last_ten_and_30pct_margin_loss(self):
+        from scanner import calculate_trade_plan
+        candles = [{"low": 95.0, "high": 105.0} for _ in range(10)]
+        plan = calculate_trade_plan("BUY", 100.0, candles, 100.0, 0.01)
+        self.assertEqual(plan["stop_loss"], 95.0)
+        self.assertAlmostEqual(plan["leverage"], 6.0)
+        self.assertAlmostEqual(plan["stop_distance_pct"], 5.0)
+        self.assertGreater(plan["tp_24h"], 100.0)
+
+    def test_sell_plan_uses_highest_of_last_ten(self):
+        from scanner import calculate_trade_plan
+        candles = [{"low": 95.0, "high": 105.0} for _ in range(10)]
+        plan = calculate_trade_plan("SELL", 100.0, candles, 100.0, -0.01)
+        self.assertEqual(plan["stop_loss"], 105.0)
+        self.assertAlmostEqual(plan["leverage"], 6.0)
+        self.assertLess(plan["tp_24h"], 100.0)
+
+    def test_trade_plan_rejects_stop_on_wrong_side_or_bad_target(self):
+        from scanner import calculate_trade_plan
+        candles = [{"low": 101.0, "high": 102.0} for _ in range(10)]
+        self.assertIsNone(calculate_trade_plan("BUY", 100.0, candles, 100.0, 0.01))
+        candles = [{"low": 98.0, "high": 99.0} for _ in range(10)]
+        self.assertIsNone(calculate_trade_plan("SELL", 100.0, candles, 100.0, -0.01))
+
+    def test_nexus_style_chart_renders_with_smc_and_indicator_panels(self):
+        import math
+        from datetime import datetime, timezone
+        from PIL import Image
+        from io import BytesIO
+        from charts import render_chart
+
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        def bars(interval_ms):
+            rows = []
+            for i in range(480):
+                close = 100.0 + i * 0.015 + math.sin(i / 7.0) * 1.2
+                op = close - math.sin(i / 3.0) * 0.25
+                rows.append({
+                    "time": now_ms - (480 - i) * interval_ms,
+                    "open": op, "high": max(op, close) + 0.5,
+                    "low": min(op, close) - 0.5, "close": close,
+                    "volume": 1000.0 + (i % 13) * 20,
+                })
+            return rows
+
+        png = render_chart("PF_TESTUSD", bars(3600000), bars(1800000),
+                           bars(900000), bars(3600000),
+                           zone={"side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "low": 99.0, "high": 101.0,
+                                 "source": "nexus_smc_1h_internal", "valid_until": "24h"})
+        image = Image.open(BytesIO(png))
+        self.assertEqual(image.size, (1200, 1340))
+        self.assertEqual(image.format, "PNG")
+        from charts import zone_horizontal_bounds
+        from datetime import timedelta
+        start = datetime(2026, 12, 28, 0, tzinfo=timezone.utc)
+        visible = [{"time": int((start + timedelta(hours=i)).timestamp() * 1000)}
+                   for i in range(120)]
+        bounds = zone_horizontal_bounds(visible, 60, 1162, {"created_at": start.isoformat()})
+        # The box's right edge is exactly its 34h expiry, not the chart's 120h edge.
+        self.assertEqual(bounds[1], int(60 + 34 / 120 * (1162 - 60)))
+
+    def test_buy_and_sell_boxes_use_extreme_candle_from_last_ten_closed_1h_candles(self):
+        from scanner import build_price_zone
+        index = pd.date_range("2026-01-01", periods=12, freq="h", tz="UTC")
+        frame = pd.DataFrame({
+            "open": [10.0] * 12, "high": [11.0] * 12,
+            "low": [9.0] * 12, "close": [10.5] * 12,
+        }, index=index)
+        frame.loc[index[2], ["open", "high", "low", "close"]] = [8.8, 9.5, 8.0, 8.5]
+        frame.loc[index[11], ["open", "high", "low", "close"]] = [11.5, 13.0, 11.0, 12.5]
+        buy = build_price_zone(frame, "BUY")
+        sell = build_price_zone(frame, "SELL")
+        self.assertEqual((buy["zone_low"], buy["zone_high"]), (8.0, 8.8))
+        self.assertEqual((sell["zone_low"], sell["zone_high"]), (11.5, 13.0))
+        self.assertEqual(buy["zone_source"], "last_10x1h_support")
+        self.assertEqual(sell["zone_source"], "last_10x1h_resistance")
+        invalid_buy = frame.copy()
+        invalid_buy.loc[index[2], "open"] = 8.0
+        self.assertIsNone(build_price_zone(invalid_buy, "BUY"))
+        invalid_sell = frame.copy()
+        invalid_sell.loc[index[11], "open"] = 13.0
+        self.assertIsNone(build_price_zone(invalid_sell, "SELL"))
+
+    def test_15m_trigger_accepts_latest_four_candle_pivot_even_if_before_rsi_cross(self):
+        from unittest.mock import patch
+        from scanner import trigger_15m
+        index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
+        d = pd.DataFrame({
+            "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
+            "macd_hist": [1.0] * 46 + [0.4, 0.1, 0.2, 0.5],
+            "close": [102.0] * 50, "ema20": [100.0] * 50,
+        }, index=index)
+        with patch("scanner.indicators", return_value=d):
+            result = trigger_15m(
+                pd.DataFrame({"close": [102.0] * 50}), "BUY",
+                rsi_cross_time=index[-2].isoformat(),
+            )
+        # The valley is at index[-3]; its following candle confirms the pivot.
+        self.assertEqual(result, index[-2].isoformat())
+
+    def test_15m_trigger_waits_until_a_closed_15m_candle_after_rsi_cross(self):
+        from unittest.mock import patch
+        from scanner import trigger_15m
+        index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
+        d = pd.DataFrame({
+            "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
+            "macd_hist": [1.0] * 46 + [0.4, 0.1, 0.2, 0.5],
+            "close": [102.0] * 50, "ema20": [100.0] * 50,
+        }, index=index)
+        with patch("scanner.indicators", return_value=d):
+            result = trigger_15m(
+                pd.DataFrame({"close": [102.0] * 50}), "BUY",
+                rsi_cross_time=index[-1].isoformat(),
+            )
+        self.assertIsNone(result)
+
+    def test_flat_market_rsi_is_neutral(self):
+        from scanner import indicators
+        index = pd.date_range("2026-01-01", periods=360, freq="h", tz="UTC")
+        flat = pd.DataFrame({"close": [100.0] * 360}, index=index)
+        result = indicators(flat)
+        self.assertAlmostEqual(float(result["rsi"].iloc[-1]), 50.0)
+        self.assertAlmostEqual(float(result["rsi_sig"].iloc[-1]), 50.0)
+
+    def test_live_ticker_price_prefers_fresh_last_then_quote_fallback(self):
+        from scanner import ticker_market_price
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        fresh = {"last": 101.0, "lastTime": "2026-01-01T11:59:30Z", "bid": 99.0, "ask": 100.0}
+        self.assertEqual(ticker_market_price(fresh, now), 101.0)
+        stale = {"last": 101.0, "lastTime": "2026-01-01T11:50:00Z", "bid": 99.0, "ask": 101.0}
+        self.assertEqual(ticker_market_price(stale, now), 100.0)
+        self.assertIsNone(ticker_market_price({"last": 0, "bid": 0, "ask": 0}, now))
+
+    def test_missing_live_price_keeps_box_visible_but_blocks_entry(self):
+        from scanner import update_active_setups, entry_zone_allowed
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "identity": "BUY:r",
+            "box_created_at": (now - pd.Timedelta(hours=4)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        setup = update_active_setups(state, None, "PF_TEST", None, 0.1, now=now)
+        self.assertTrue(setup["eligible"])
+        self.assertIsNone(setup["last_price"])
+        self.assertFalse(entry_zone_allowed(setup, 100.0, now))
+
+    def test_ranked_candidates_receive_stable_display_ranks(self):
+        from scanner import rank_candidates
+        rows = [
+            {"symbol": "PF_A", "side": "BUY", "rsi_value": 55.0, "rsi_signal": 50.0, "rank_score": 0.4, "distance_from_24h_extreme_pct": 1.0},
+            {"symbol": "PF_B", "side": "SELL", "rsi_value": 45.0, "rsi_signal": 50.0, "rank_score": 0.9, "distance_from_24h_extreme_pct": 0.5},
+        ]
+        ranked = rank_candidates([{**x, "macd_value": 0.6 if x["side"] == "BUY" else 0.4, "macd_signal": 0.4 if x["side"] == "BUY" else 0.6, "macd_hist_slope": 0.1 if x["side"] == "BUY" else -0.1} for x in rows])
+        self.assertEqual([x["rank"] for x in ranked], [1, 2])
+
+    def test_signal_dedup_checks_full_saved_history(self):
+        from scanner import signal_already_sent
+        key = "PF_TEST:BUY:2026-01-01T10:00:00+00:00"
+        state = {"saved_signals": [{"signal_key": key}]}
+        self.assertTrue(signal_already_sent(state, "PF_TEST", key))
+        self.assertFalse(signal_already_sent(state, "PF_TEST", key + ":new"))
+
+
+    def test_persisted_state_merge_respects_clear_and_keeps_new_signals(self):
+        from scanner import merge_persisted_state
+        clear_at = "2026-01-01T11:00:00+00:00"
+        local = {
+            "saved_signals_cleared_at": "2026-01-01T10:00:00+00:00",
+            "saved_signals": [
+                {"signal_key": "old", "created_at_utc": "2026-01-01T09:00:00+00:00"},
+                {"signal_key": "new", "created_at_utc": "2026-01-01T11:30:00+00:00"},
+            ],
+            "sent_signal_keys": ["old", "new"],
+        }
+        remote = {
+            "saved_signals_cleared_at": clear_at,
+            "saved_signals": [
+                {"signal_key": "remote-new", "created_at_utc": "2026-01-01T11:15:00+00:00"}
+            ],
+            "sent_signal_keys": ["old"],
+            "telegram_offset": 50,
+        }
+        merged = merge_persisted_state(local, remote)
+        self.assertEqual(
+            {x["signal_key"] for x in merged["saved_signals"]},
+            {"new", "remote-new"},
+        )
+        self.assertEqual(set(merged["sent_signal_keys"]), {"old", "new"})
+        self.assertEqual(merged["telegram_offset"], 50)
+        self.assertEqual(merged["saved_signals_cleared_at"], clear_at)
+
+    def test_signal_archive_records_immutable_dedup_key(self):
+        from scanner import archive_signal, signal_already_sent
+        state = {}
+        signal = {"symbol": "PF_TEST", "side": "BUY"}
+        self.assertTrue(archive_signal(state, signal, "key-1"))
+        self.assertIn("key-1", state["sent_signal_keys"])
+        self.assertTrue(state["saved_signals"][0].get("created_at_utc"))
+        self.assertTrue(signal_already_sent(state, "PF_TEST", "key-1"))
+
+
+    def test_live_active_setup_requires_rsi_values_and_rejects_reversal(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "identity": "BUY:old",
+            "box_created_at": (now - pd.Timedelta(hours=1)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        missing = update_active_setups(
+            state, None, "PF_TEST", 100.0, 0.1, require_rsi=True, now=now
+        )
+        self.assertIsNone(missing)
+        # Unknown RSI is a temporary data gap; keep the active setup for recovery.
+        self.assertIn("PF_TEST", state["active_setups"])
+
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "identity": "BUY:old",
+            "box_created_at": (now - pd.Timedelta(hours=1)).isoformat(),
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        reversed_lines = update_active_setups(
+            state, None, "PF_TEST", 100.0, 0.1,
+            rsi_value=49.0, rsi_signal=50.0, require_rsi=True, now=now
+        )
+        self.assertIsNone(reversed_lines)
+        self.assertNotIn("PF_TEST", state["active_setups"])
+
+    def test_active_setup_removed_each_cycle_when_rsi_lines_reverse_or_touch(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        for side, rsi, signal in (("BUY", 49.0, 50.0), ("SELL", 51.0, 50.0),
+                                  ("BUY", 50.0, 50.0), ("SELL", 50.0, 50.0)):
+            state = {"active_setups": {"PF_TEST": {
+                "side": side, "identity": f"{side}:old",
+                "box_created_at": (now - pd.Timedelta(hours=1)).isoformat(),
+                "zone_low": 99.0, "zone_high": 101.0,
+            }}}
+            result = update_active_setups(
+                state, None, "PF_TEST", 100.0, 0.1 if side == "BUY" else -0.1,
+                rsi_value=rsi, rsi_signal=signal, now=now,
+            )
+            self.assertIsNone(result)
+            self.assertNotIn("PF_TEST", state["active_setups"])
+
+    def test_rank_candidates_excludes_missing_or_opposite_rsi_order(self):
+        rows = [
+            {"symbol": "PF_GOOD_BUY", "side": "BUY", "rsi_value": 55, "rsi_signal": 50,
+             "rank_score": 1.0, "distance_from_24h_extreme_pct": 0.2},
+            {"symbol": "PF_BAD_BUY", "side": "BUY", "rsi_value": 45, "rsi_signal": 50,
+             "rank_score": 2.0, "distance_from_24h_extreme_pct": 0.1},
+            {"symbol": "PF_MISSING", "side": "SELL",
+             "rank_score": 3.0, "distance_from_24h_extreme_pct": 0.1},
+            {"symbol": "PF_GOOD_SELL", "side": "SELL", "rsi_value": 45, "rsi_signal": 50,
+             "rank_score": 1.0, "distance_from_24h_extreme_pct": 0.3},
+        ]
+        ranked = rank_candidates([{**x, "macd_value": 0.6 if x["side"] == "BUY" else 0.4, "macd_signal": 0.4 if x["side"] == "BUY" else 0.6, "macd_hist_slope": 0.1 if x["side"] == "BUY" else -0.1} for x in rows])
+        self.assertEqual({x["symbol"] for x in ranked}, {"PF_GOOD_BUY", "PF_GOOD_SELL"})
+
+    def test_active_setup_kept_only_while_rsi_ordering_matches_side(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        for side, rsi, signal in (("BUY", 51.0, 50.0), ("SELL", 49.0, 50.0)):
+            state = {"active_setups": {"PF_TEST": {
+                "side": side, "identity": f"{side}:old",
+                "box_created_at": (now - pd.Timedelta(hours=1)).isoformat(),
+                "zone_low": 99.0, "zone_high": 101.0,
+            }}}
+            result = update_active_setups(
+                state, None, "PF_TEST", 100.0, 0.1 if side == "BUY" else -0.1,
+                rsi_value=rsi, rsi_signal=signal, now=now,
+            )
+            self.assertIsNotNone(result)
+            self.assertTrue(result["eligible"])
+
+
+    def test_saved_top10_report_filters_reversed_or_missing_rsi_rows(self):
+        import json
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import patch
+        from scanner import load_candidates, format_candidate_report
+
+        snapshot = {
+            "updated_at_tehran": "2026-12-28 12:00:00",
+            "candidates": [
+                {"symbol": "PF_GOOD_BUY", "side": "BUY", "rsi_value": 56, "rsi_signal": 50, "macd_value": 0.8, "macd_signal": 0.4, "macd_hist_slope": 0.1, "macd_cross": "2026-12-28T09:00:00Z", "macd_cross_value": -0.1, "macd_cross_signal": -0.2, "in_zone": False},
+                {"symbol": "PF_BAD_BUY", "side": "BUY", "rsi_value": 45, "rsi_signal": 50},
+                {"symbol": "PF_BAD_SELL", "side": "SELL", "rsi_value": 55, "rsi_signal": 50},
+                {"symbol": "PF_MISSING", "side": "SELL"},
+                {"symbol": "PF_GOOD_SELL", "side": "SELL", "rsi_value": 44, "rsi_signal": 50, "macd_value": -0.8, "macd_signal": -0.4, "macd_hist_slope": -0.1, "macd_cross": "2026-12-28T09:00:00Z", "macd_cross_value": 0.1, "macd_cross_signal": 0.2, "in_zone": True},
+            ],
+        }
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "top10.json"
+            path.write_text(json.dumps(snapshot))
+            with patch("scanner.CANDIDATES_FILE", path):
+                loaded = load_candidates()
+        symbols = [x["symbol"] for x in loaded["candidates"]]
+        self.assertEqual(symbols, ["PF_GOOD_BUY", "PF_GOOD_SELL"])
+        self.assertEqual(loaded["count"], 2)
+        report = format_candidate_report(loaded)
+        self.assertIn("PF_GOOD_BUY", report)
+        self.assertIn("PF_GOOD_SELL", report)
+        # The current top-10 report is intentionally compact; oscillator
+        # details remain in the per-asset detail/signal reports.
+        self.assertNotIn("موقعیت RSI 1h", report)
+        self.assertNotIn("RSI بالاتر از Signal (همسو BUY)", report)
+        self.assertNotIn("RSI پایین‌تر از Signal (همسو SELL)", report)
+        self.assertNotIn("PF_BAD_BUY", report)
+        self.assertNotIn("PF_BAD_SELL", report)
+        self.assertNotIn("PF_MISSING", report)
+
+
+
+
+class StrictRsiAdmissionTests(unittest.TestCase):
+    def test_buy_and_sell_candidates_are_rejected_immediately_when_live_rsi_lines_reverse(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-01-01T12:00:00Z")
+        for side, rsi, signal in (
+            ("BUY", 49.0, 50.0),
+            ("SELL", 51.0, 50.0),
+            ("BUY", 50.0, 50.0),
+            ("SELL", 50.0, 50.0),
+        ):
+            state = {"active_setups": {"PF_TEST": {
+                "side": side, "identity": f"{side}:existing",
+                "box_created_at": (now - pd.Timedelta(hours=1)).isoformat(),
+                "zone_low": 99.0, "zone_high": 101.0,
+            }}}
+            result = update_active_setups(
+                state, None, "PF_TEST", 100.0, 0.2 if side == "BUY" else -0.2,
+                rsi_value=rsi, rsi_signal=signal, require_rsi=True, now=now,
+            )
+            self.assertIsNone(result, (side, rsi, signal))
+            self.assertNotIn("PF_TEST", state["active_setups"])
+
+    def test_candidate_persistence_and_telegram_report_both_reject_reversed_rsi(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from scanner import save_candidates, load_candidates, format_candidate_report
+        rows = [
+            {"symbol": "PF_GOOD_BUY", "side": "BUY", "rsi_value": 55, "rsi_signal": 50, "macd_value": 0.8, "macd_signal": 0.4, "macd_hist_slope": 0.1, "macd_cross": "2026-12-28T09:00:00Z", "macd_cross_value": -0.1, "macd_cross_signal": -0.2, "in_zone": True},
+            {"symbol": "PF_BAD_BUY", "side": "BUY", "rsi_value": 45, "rsi_signal": 50},
+            {"symbol": "PF_GOOD_SELL", "side": "SELL", "rsi_value": 45, "rsi_signal": 50, "macd_value": -0.8, "macd_signal": -0.4, "macd_hist_slope": -0.1, "macd_cross": "2026-12-28T09:00:00Z", "macd_cross_value": 0.1, "macd_cross_signal": 0.2, "in_zone": True},
+            {"symbol": "PF_BAD_SELL", "side": "SELL", "rsi_value": 55, "rsi_signal": 50},
+        ]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "top10.json"
+            with patch("scanner.CANDIDATES_FILE", path):
+                save_candidates(rows)
+                snapshot = load_candidates()
+            self.assertEqual(
+                [x["symbol"] for x in snapshot["candidates"]],
+                ["PF_GOOD_BUY", "PF_GOOD_SELL"],
+            )
+            report = format_candidate_report(snapshot)
+            self.assertIn("PF_GOOD_BUY", report)
+            self.assertIn("PF_GOOD_SELL", report)
+            self.assertNotIn("PF_BAD_BUY", report)
+            self.assertNotIn("PF_BAD_SELL", report)
+
+
+class OscillatorReportTests(unittest.TestCase):
+    def test_indicator_snapshot_reports_rsi_and_macd_relative_to_signal_only(self):
+        from scanner import indicator_line_snapshot
+        frame = pd.DataFrame([{
+            "rsi": 61.25, "rsi_sig": 54.5,
+            "macd": -0.125, "macd_sig": -0.25,
+        }])
+        result = indicator_line_snapshot(frame)
+        self.assertEqual(result["rsi_relation"], "RSI بالاتر Signal")
+        self.assertEqual(result["macd_relation"], "MACD بالاتر Signal")
+        self.assertNotIn("macd_zero_position", result)
+        self.assertEqual(result["rsi_value"], 61.25)
+        self.assertEqual(result["macd_signal"], -0.25)
+
+    def test_indicator_snapshot_handles_equal_and_missing_lines(self):
+        from scanner import indicator_line_snapshot
+        equal = indicator_line_snapshot(pd.DataFrame([{
+            "rsi": 50, "rsi_sig": 50, "macd": 0, "macd_sig": 0,
+        }]))
+        self.assertEqual(equal["rsi_relation"], "RSI برابر Signal")
+        self.assertNotIn("macd_zero_position", equal)
+        missing = indicator_line_snapshot(pd.DataFrame([{"rsi": 50}]))
+        self.assertEqual(missing["macd_relation"], "نامشخص")
+        self.assertNotIn("macd_zero_position", missing)
+
+    def test_saved_signal_report_matches_nexus_compact_layout(self):
+        from scanner import format_saved_signal, format_latest_saved_signal
+        saved = {
+            "symbol": "PF_RAYUSD", "side": "BUY", "price": 1.349,
+            "stop_loss": 1.329, "tp_24h": 1.410979581,
+            "price_1h": 1.3396, "price_12h": 1.2925,
+            "first_touch": "SL", "daily_top10": True,
+        }
+        report = format_saved_signal(saved)
+        self.assertIn("🟢🟢🟣 PF_RAYUSD", report)
+        self.assertIn("صدور: 1.349", report)
+        self.assertIn("SL: 1.329", report)
+        self.assertIn("TP: 1.410979581", report)
+        self.assertIn("۱ساعت: 1.3396", report)
+        self.assertIn("۶ساعت: —", report)
+        self.assertIn("۱۲ساعت: 1.2925", report)
+        self.assertIn("۲۴ساعت: —", report)
+        self.assertIn("اولین برخورد: 🟥 SL (حد ضرر زودتر لمس شد)", report)
+        latest = format_latest_saved_signal(saved)
+        self.assertIn("آخرین سیگنال ذخیره‌شده:", latest)
+        self.assertIn("نتیجه اولین برخورد: 🟥 SL", latest)
+
+    def test_saved_signal_report_shows_open_when_no_first_touch(self):
+        from scanner import format_saved_signal, format_latest_saved_signal
+        saved = {"symbol": "PF_MOVRUSD", "side": "SELL", "stop_loss": 0.1117, "tp_24h": 0.07948862934}
+        report = format_saved_signal(saved)
+        self.assertIn("🔴🔴 PF_MOVRUSD", report)
+        self.assertIn("اولین برخورد: ⏳ هنوز هیچ‌کدام لمس نشده", report)
+        self.assertIn("نتیجه اولین برخورد: ⏳ باز", format_latest_saved_signal(saved))
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class OscillatorAlignmentTests(unittest.TestCase):
+    def test_rsi_and_macd_both_must_match_direction(self):
+        from scanner import oscillator_positions_match_side
+        self.assertTrue(oscillator_positions_match_side({
+            "side": "BUY", "rsi_value": 61, "rsi_signal": 55, "macd_hist_slope": 0.2,
+            "macd_value": 0.8, "macd_signal": 0.4,
+        }))
+        self.assertTrue(oscillator_positions_match_side({
+            "side": "SELL", "rsi_value": 39, "rsi_signal": 44, "macd_hist_slope": -0.2,
+            "macd_value": -0.8, "macd_signal": -0.4,
+        }))
+        self.assertFalse(oscillator_positions_match_side({
+            "side": "BUY", "rsi_value": 61, "rsi_signal": 55, "macd_hist_slope": -0.2,
+            "macd_value": 0.2, "macd_signal": 0.4,
+        }))
+        self.assertFalse(oscillator_positions_match_side({
+            "side": "SELL", "rsi_value": 39, "rsi_signal": 44, "macd_hist_slope": 0.2,
+            "macd_value": -0.2, "macd_signal": -0.4,
+        }))
+
+    def test_frozen_discovery_macd_alignment_survives_later_live_line_recross(self):
+        from scanner import macd_position_matches_side
+        candidate = {
+            "side": "BUY",
+            "macd_setup_value": 0.8, "macd_setup_signal": 0.4,
+            "macd_setup_hist_slope": 0.2,
+            # Live values have since crossed down, but the confirmed setup evidence is fixed.
+            "macd_value": 0.2, "macd_signal": 0.4, "macd_hist_slope": -0.1,
+        }
+        self.assertTrue(macd_position_matches_side(candidate))
+
+    def test_rank_and_persistence_reject_candidates_with_macd_in_wrong_direction(self):
+        from scanner import rank_candidates, save_candidates, load_candidates
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        rows = [
+            {"symbol": "PF_BUY_OK", "side": "BUY", "rsi_value": 60, "rsi_signal": 50,
+             "macd_value": 1.0, "macd_signal": 0.5, "macd_hist_slope": 0.1, "rank_score": 1.0,
+             "macd_cross": "2026-12-28T09:00:00Z", "macd_cross_value": -0.1, "macd_cross_signal": -0.2, "in_zone": True,
+             "distance_from_24h_extreme_pct": 0.5},
+            {"symbol": "PF_BUY_BAD_MACD", "side": "BUY", "rsi_value": 60, "rsi_signal": 50,
+             "macd_value": 0.4, "macd_signal": 0.5, "macd_hist_slope": -0.1, "rank_score": 1.0,
+             "distance_from_24h_extreme_pct": 0.5},
+            {"symbol": "PF_SELL_OK", "side": "SELL", "rsi_value": 40, "rsi_signal": 50,
+             "macd_value": -1.0, "macd_signal": -0.5, "macd_hist_slope": -0.1, "rank_score": 1.0,
+             "macd_cross": "2026-12-28T09:00:00Z", "macd_cross_value": 0.1, "macd_cross_signal": 0.2, "in_zone": True,
+             "distance_from_24h_extreme_pct": 0.5},
+            {"symbol": "PF_SELL_BAD_MACD", "side": "SELL", "rsi_value": 40, "rsi_signal": 50,
+             "macd_value": -0.4, "macd_signal": -0.5, "macd_hist_slope": 0.1, "rank_score": 1.0,
+             "distance_from_24h_extreme_pct": 0.5},
+        ]
+        ranked = rank_candidates(rows)
+        self.assertEqual({x["symbol"] for x in ranked}, {"PF_BUY_OK", "PF_SELL_OK"})
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "top10.json"
+            with patch("scanner.CANDIDATES_FILE", path):
+                save_candidates(rows)
+                snapshot = load_candidates()
+            self.assertEqual({x["symbol"] for x in snapshot["candidates"]},
+                             {"PF_BUY_OK", "PF_SELL_OK"})
+
+    def test_missing_nan_or_equal_macd_is_rejected(self):
+        from scanner import oscillator_positions_match_side
+        base = {"side": "BUY", "rsi_value": 60, "rsi_signal": 50,
+                "macd_value": 1.0, "macd_signal": 0.5, "macd_hist_slope": 0.1}
+        for patch in (
+            {"macd_hist_slope": None}, {"macd_hist_slope": float("nan")},
+            {"macd_hist_slope": 0.0}, {"macd_hist_slope": -0.1},
+        ):
+            self.assertFalse(oscillator_positions_match_side({**base, **patch}))
+
+    def test_legacy_rsi_cross_snapshot_is_recovered_from_exact_closed_candle(self):
+        from scanner import cross_snapshot_from_indicators
+        index = pd.date_range("2026-01-01", periods=4, freq="h", tz="UTC")
+        d = pd.DataFrame({
+            "rsi": [30.0, 40.0, 42.0, 43.0],
+            "rsi_sig": [35.0, 35.0, 36.0, 37.0],
+            "close": [99.0, 98.0, 98.5, 99.0],
+            "lr_mid": [100.0, 100.0, 100.0, 100.0],
+        }, index=index)
+        recovered = cross_snapshot_from_indicators(d, "BUY", index[1].isoformat())
+        self.assertEqual(recovered["rsi_cross_price"], 98.0)
+        self.assertEqual(recovered["rsi_cross_lr_mid"], 100.0)
+        self.assertEqual(recovered["rsi_cross_axis_position"], "زیر محور میانی")
+        self.assertEqual(cross_snapshot_from_indicators(d, "SELL", index[1].isoformat()), {})
+
+    def test_same_active_setup_refreshes_rsi_cross_evidence_without_resetting_box(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-12-28T12:00:00Z")
+        original_box_time = "2026-12-28T10:00:00+00:00"
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "rsi_cross": "cross-time", "identity": "BUY:cross-time",
+            "setup_time": "cross-time", "box_created_at": original_box_time,
+            "zone_low": 99.0, "zone_high": 101.0,
+            "rsi_value": 55.0, "rsi_signal": 50.0,
+        }}}
+        detected = {
+            "side": "BUY", "rsi_cross": "cross-time", "setup_time": "cross-time",
+            "rsi_cross_price": 99.5, "rsi_cross_lr_mid": 100.5,
+            "rsi_cross_rsi": 51.0, "rsi_cross_signal": 50.0,
+            "rsi_cross_axis_position": "زیر محور میانی",
+            "macd_cross": "2026-12-28T09:00:00+00:00",
+            "macd_cross_value": -0.1, "macd_cross_signal": -0.2,
+            "macd_cross_zero_position": "زیر صفر",
+            "macd_value": 1.0, "macd_signal": 0.5, "macd_direction": "BUY",
+        }
+        result = update_active_setups(
+            state, detected, "PF_TEST", 100.0, 0.2,
+            rsi_value=55.0, rsi_signal=50.0,
+            macd_value=1.0, macd_signal=0.5, macd_hist_slope=0.1,
+            require_rsi=True, require_macd=True, now=now,
+        )
+        self.assertEqual(result["rsi_cross_price"], 99.5)
+        self.assertEqual(result["rsi_cross_lr_mid"], 100.5)
+        self.assertEqual(result["rsi_cross_axis_position"], "زیر محور میانی")
+        self.assertEqual(result["box_created_at"], original_box_time)
+        self.assertEqual((result["zone_low"], result["zone_high"]), (99.0, 101.0))
+
+    def test_active_setup_requires_histogram_and_macd_lines_to_reverse_before_removal(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-12-28T10:00:00Z")
+        detected = {"side": "BUY", "rsi_cross": "2026-12-28T09:00:00Z",
+                    "setup_time": "2026-12-28T09:00:00Z",
+                    "zone_low": 99.0, "zone_high": 101.0}
+        # Histogram weakening alone, or a flat histogram, preserves the setup.
+        for hist_slope, macd_value, macd_signal in (
+            (-0.1, 0.8, 0.5), (0.0, 0.8, 0.5),
+        ):
+            state = {"active_setups": {}}
+            result = update_active_setups(
+                state, detected, "PF_TEST", 100.0, 0.1,
+                rsi_value=60.0, rsi_signal=50.0,
+                macd_value=macd_value, macd_signal=macd_signal,
+                macd_hist_slope=hist_slope,
+                now=now, require_rsi=True, require_macd=True,
+            )
+            self.assertIsNotNone(result)
+            self.assertIn("PF_TEST", state["active_setups"])
+
+        # A real bearish MACD line reversal plus bearish histogram slope removes BUY.
+        state = {"active_setups": {}}
+        result = update_active_setups(
+            state, detected, "PF_TEST", 100.0, 0.1,
+            rsi_value=60.0, rsi_signal=50.0,
+            macd_value=0.4, macd_signal=0.5, macd_hist_slope=-0.1,
+            now=now, require_rsi=True, require_macd=True,
+        )
+        self.assertIsNone(result)
+        self.assertNotIn("PF_TEST", state["active_setups"])
+
+        # SELL behavior is symmetric.
+        detected_sell = {**detected, "side": "SELL"}
+        state = {"active_setups": {}}
+        result = update_active_setups(
+            state, detected_sell, "PF_TEST", 100.0, -0.1,
+            rsi_value=40.0, rsi_signal=50.0,
+            macd_value=-0.4, macd_signal=-0.5, macd_hist_slope=0.1,
+            now=now, require_rsi=True, require_macd=True,
+        )
+        self.assertIsNone(result)
+        self.assertNotIn("PF_TEST", state["active_setups"])
+
+        # Missing MACD data remains a temporary gap, not a deletion.
+        state = {"active_setups": {}}
+        update_active_setups(
+            state, detected, "PF_TEST", 100.0, 0.1,
+            rsi_value=60.0, rsi_signal=50.0,
+            macd_value=0.8, macd_signal=0.5, macd_hist_slope=0.1,
+            now=now, require_rsi=True, require_macd=True,
+        )
+        result = update_active_setups(
+            state, None, "PF_TEST", 100.0, 0.1,
+            rsi_value=60.0, rsi_signal=50.0,
+            macd_value=None, macd_signal=None, macd_hist_slope=None,
+            now=now, require_rsi=True, require_macd=True,
+        )
+        self.assertIsNone(result)
+        self.assertIn("PF_TEST", state["active_setups"])
+
+    def test_unknown_rsi_does_not_delete_a_valid_active_setup(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-12-28T10:00:00Z")
+        state = {"active_setups": {"PF_TEST": {
+            "side": "BUY", "identity": "BUY:existing",
+            "rsi_cross": "2026-12-28T09:00:00Z",
+            "setup_time": "2026-12-28T09:00:00Z",
+            "box_created_at": "2026-12-28T09:00:00Z",
+            "zone_low": 99.0, "zone_high": 101.0,
+        }}}
+        result = update_active_setups(
+            state, None, "PF_TEST", 100.0, 0.1,
+            rsi_value=float("nan"), rsi_signal=50.0,
+            macd_value=0.8, macd_signal=0.4,
+            now=now, require_rsi=True, require_macd=True,
+        )
+        self.assertIsNone(result)
+        self.assertIn("PF_TEST", state["active_setups"])
+
+    def test_rsi_matches_nexus_smma_seed_and_signal_sma(self):
+        from scanner import indicators
+        closes = [100.0 + ((i * 7) % 11) * 0.23 - i * 0.015 for i in range(40)]
+        frame = pd.DataFrame({"close": closes})
+        result = indicators(frame)
+        gains, losses = [0.0], [0.0]
+        for a, b in zip(frame.close.iloc[:-1], frame.close.iloc[1:]):
+            gains.append(max(float(b - a), 0.0))
+            losses.append(max(float(a - b), 0.0))
+        def smma(values, n=14):
+            out = [values[0]]
+            for value in values[1:]:
+                out.append((out[-1] * (n - 1) + value) / n)
+            return out
+        ag, al = smma(gains), smma(losses)
+        expected = [50.0 if g + loss == 0 else 100.0 if loss == 0
+                    else 100.0 - 100.0 / (1.0 + g / loss) for g, loss in zip(ag, al)]
+        self.assertAlmostEqual(result.rsi.iloc[-1], expected[-1], places=10)
+        self.assertAlmostEqual(result.rsi_sig.iloc[-1], sum(expected[-9:]) / 9, places=10)
+
+
+class HourlyFilterDiagnosticsTests(unittest.TestCase):
+    def _frame(self, slope=0.2):
+        index = pd.date_range("2026-01-01", periods=5, freq="h", tz="UTC")
+        return pd.DataFrame({
+            "lr_mid": [100.0] * 5, "lr_slope_pct": [slope] * 5,
+            "close": [99.0 if slope > 0 else 101.0] * 5,
+            "rsi": ([30.0, 30.0, 30.0, 30.0, 40.0] if slope > 0
+                    else [40.0, 40.0, 40.0, 40.0, 20.0]),
+            "rsi_sig": [35.0] * 5,
+            "macd": ([-2.0, -2.0, -2.0, -2.0, -1.0] if slope > 0
+                     else [2.0, 2.0, 2.0, 2.0, 1.0]),
+            "macd_sig": ([-1.5] * 5 if slope > 0 else [1.5] * 5),
+            "macd_hist": ([-0.5, -0.5, -0.4, -0.3, -0.2] if slope > 0 else [-0.5, -0.5, -0.6, -0.7, -0.8]),
+            "macd_hist_slope": ([0.0, 0.0, 0.1, 0.1, 0.1] if slope > 0 else [0.0, 0.0, -0.1, -0.1, -0.1]),
+        }, index=index)
+
+    def test_buy_diagnostic_counts_direction_position_cross_and_macd(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame(0.2)
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["side"], "BUY")
+        self.assertEqual(result["rsi_position"], "aligned")
+        self.assertEqual(result["rsi_cross"], "formed")
+        self.assertEqual(result["macd_position"], "aligned")
+
+    def test_sell_diagnostic_is_symmetric(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame(-0.2)
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["side"], "SELL")
+        self.assertEqual(result["rsi_position"], "aligned")
+        self.assertEqual(result["rsi_cross"], "formed")
+        self.assertEqual(result["macd_position"], "aligned")
+
+    def test_latest_missing_rsi_or_macd_is_unknown_not_backfilled_from_previous_candle(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame(0.2)
+        d.iloc[-1, d.columns.get_loc("rsi")] = float("nan")
+        d.iloc[-1, d.columns.get_loc("macd")] = float("nan")
+        d.iloc[-1, d.columns.get_loc("macd_hist")] = float("nan")
+        d.iloc[-1, d.columns.get_loc("macd_hist_slope")] = float("nan")
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["rsi_position"], "unknown")
+        self.assertEqual(result["macd_position"], "unknown")
+
+    def test_missing_rsi_in_cross_window_is_reported_unknown(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame(0.2)
+        d.iloc[-2, d.columns.get_loc("rsi")] = float("nan")
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["rsi_cross"], "unknown")
+
+    def test_summary_separates_buy_and_sell_filter_counts(self):
+        from scanner import summarize_filter_diagnostics
+        rows = {
+            "A": {"side": "BUY", "rsi_position": "aligned", "rsi_cross": "formed", "macd_position": "aligned"},
+            "B": {"side": "BUY", "rsi_position": "unknown", "rsi_cross": "unknown", "macd_position": "unknown"},
+            "C": {"side": "SELL", "rsi_position": "opposed", "rsi_cross": "not_formed", "macd_position": "aligned"},
+        }
+        summary = summarize_filter_diagnostics(rows)
+        self.assertEqual(summary["BUY"]["logreg_direction"], 2)
+        self.assertEqual(summary["BUY"]["rsi_position_aligned"], 1)
+        self.assertEqual(summary["BUY"]["rsi_position_unknown"], 1)
+        self.assertEqual(summary["BUY"]["rsi_passed"], 1)
+        self.assertEqual(summary["BUY"]["macd_unknown"], 0)
+        self.assertEqual(summary["BUY"]["macd_aligned"], 1)
+        self.assertEqual(summary["SELL"]["logreg_direction"], 1)
+        self.assertEqual(summary["SELL"]["rsi_cross_not_formed"], 1)
+        self.assertEqual(summary["SELL"]["rsi_passed"], 0)
+        self.assertEqual(summary["SELL"]["macd_aligned"], 0)
+
+
+    def test_flat_price_does_not_fabricate_neutral_rsi(self):
+        from scanner import indicators
+        from scanner import LOOKBACK
+        index = pd.date_range("2026-01-01", periods=LOOKBACK + 30, freq="h", tz="UTC")
+        frame = pd.DataFrame({
+            "close": [100.0] * len(index), "open": [100.0] * len(index),
+            "high": [100.0] * len(index), "low": [100.0] * len(index),
+            "volume": [1.0] * len(index),
+        }, index=index)
+        calculated = indicators(frame)
+        self.assertEqual(calculated["rsi"].iloc[-1], 50.0)
+        self.assertEqual(calculated["rsi_sig"].iloc[-1], 50.0)
+
+    def test_indicator_snapshot_keeps_macd_when_rsi_is_unknown(self):
+        from scanner import indicator_line_snapshot
+        frame = pd.DataFrame([{
+            "rsi": float("nan"), "rsi_sig": float("nan"),
+            "macd": 1.2, "macd_sig": 0.8,
+        }])
+        snapshot = indicator_line_snapshot(frame)
+        self.assertIsNone(snapshot["rsi_value"])
+        self.assertEqual(snapshot["macd_value"], 1.2)
+        self.assertEqual(snapshot["macd_signal"], 0.8)
+
+
+class NexusFormulaParityTests(unittest.TestCase):
+    def test_macd_uses_nexus_sma_seeded_ema_streams(self):
+        from scanner import indicators
+        close = [100.0 + i * 0.17 + ((i % 7) - 3) * 0.31 for i in range(420)]
+        frame = pd.DataFrame({"close": close})
+        got = indicators(frame)
+
+        def ema(values, n):
+            if len(values) < n:
+                return []
+            alpha = 2.0 / (n + 1.0)
+            out = [sum(values[:n]) / n]
+            for value in values[n:]:
+                out.append(alpha * value + (1.0 - alpha) * out[-1])
+            return out
+
+        fast, slow = ema(close, 12), ema(close, 26)
+        line = [a - b for a, b in zip(fast[-len(slow):], slow)]
+        signal = ema(line, 9)
+        self.assertAlmostEqual(got.macd.iloc[-1], line[-1], places=10)
+        self.assertAlmostEqual(got.macd_sig.iloc[-1], signal[-1], places=10)
+
+    def test_technical_rating_matches_nexus_recommend_all_mapping_and_thresholds(self):
+        from technical_ratings import (
+            classify_recommendation, tradingview_ticker_for_futures_symbol,
+            _parse_rows, TV_INTERVAL_COLUMNS, TV_COLUMNS,
+        )
+        # Match NEXUS SMC exactly: strip PF_/PI_/FI_/FF_ before TradingView lookup.
+        self.assertEqual(tradingview_ticker_for_futures_symbol("PF_XBTUSD"), "KRAKEN:XBTUSD")
+        self.assertEqual(tradingview_ticker_for_futures_symbol("PF_ETHUSD"), "KRAKEN:ETHUSD")
+        self.assertEqual(tradingview_ticker_for_futures_symbol("PI_SOLUSD"), "KRAKEN:SOLUSD")
+        self.assertEqual(classify_recommendation(0.10001), "BULLISH")
+        self.assertEqual(classify_recommendation(-0.10001), "BEARISH")
+        self.assertEqual(classify_recommendation(0.1), "NEUTRAL")
+        self.assertEqual(classify_recommendation(-0.1), "NEUTRAL")
+        self.assertEqual(len(TV_COLUMNS), 6)
+        self.assertEqual(tuple(TV_INTERVAL_COLUMNS), ("5m", "15m", "30m", "1h", "4h", "1d"))
+        parsed = _parse_rows(
+            [{"s": "KRAKEN:ETHUSD", "d": [0.2, -0.2, 0.0, 0.3, -0.3, 0.15]}],
+            {"PF_ETHUSD": "KRAKEN:ETHUSD"},
+        )
+        self.assertEqual(parsed["PF_ETHUSD"][3], 0.3)
+
+    def test_technical_rating_is_report_only_and_not_part_of_all_filter_pass(self):
+        from scanner import summarize_filter_diagnostics
+        diagnostics = {
+            "buy_aligned_rating": {
+                "side": "BUY", "rsi_position": "aligned", "rsi_cross": "formed",
+                "macd_position": "aligned", "technical_rating_position": "aligned",
+            },
+            "buy_opposed_rating": {
+                "side": "BUY", "rsi_position": "aligned", "rsi_cross": "formed",
+                "macd_position": "aligned", "technical_rating_position": "opposed",
+            },
+            "sell_unknown_rating": {
+                "side": "SELL", "rsi_position": "aligned", "rsi_cross": "formed",
+                "macd_position": "aligned", "technical_rating_position": "unknown",
+            },
+        }
+        result = summarize_filter_diagnostics(diagnostics)
+        self.assertEqual(result["BUY"]["technical_rating_aligned"], 1)
+        self.assertEqual(result["BUY"]["technical_rating_opposed"], 1)
+        self.assertEqual(result["BUY"]["all_oscillator_filters_pass"], 2)
+        self.assertEqual(result["SELL"]["technical_rating_unknown"], 1)
+        self.assertEqual(result["SELL"]["all_oscillator_filters_pass"], 1)
+
+    def test_technical_rating_direction_is_audited_separately_for_buy_and_sell(self):
+        from scanner import hourly_filter_diagnostic
+        index = pd.date_range("2026-01-01", periods=5, freq="h", tz="UTC")
+        frame = pd.DataFrame({
+            "lr_slope_pct": [0.2] * 5, "lr_mid": [100.0] * 5,
+            "close": [99.0] * 5, "rsi": [30, 30, 30, 30, 40],
+            "rsi_sig": [35] * 5, "macd": [-2, -2, -2, -2, -1],
+            "macd_sig": [-1.5] * 5,
+        }, index=index)
+        aligned = hourly_filter_diagnostic(frame, {"status": "ok", "ratings": {"1h": "BULLISH"}})
+        opposed = hourly_filter_diagnostic(frame, {"status": "ok", "ratings": {"1h": "BEARISH"}})
+        unknown = hourly_filter_diagnostic(frame, {"status": "unavailable", "ratings": {"1h": None}})
+        self.assertEqual(aligned["technical_rating_position"], "aligned")
+        self.assertEqual(opposed["technical_rating_position"], "opposed")
+        self.assertEqual(unknown["technical_rating_position"], "unknown")
+
+
+
+class FourCandleRsiPositionTests(unittest.TestCase):
+    def _frame(self, rsi, signal, side="BUY", close=None):
+        n = len(rsi)
+        index = pd.date_range("2026-01-01", periods=n, freq="h", tz="UTC")
+        close = close or ([99.0] * n if side == "BUY" else [101.0] * n)
+        return pd.DataFrame({
+            "lr_slope_pct": [0.2 if side == "BUY" else -0.2] * n,
+            "lr_mid": [100.0] * n, "close": close,
+            "rsi": rsi, "rsi_sig": signal,
+            "macd": [1.0 if side == "BUY" else -1.0] * n,
+            "macd_sig": [0.5 if side == "BUY" else -0.5] * n,
+        }, index=index)
+
+    def test_buy_requires_both_positions_in_four_candles_and_rsi_above_on_last(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame([30, 34, 38, 42], [35, 35, 35, 35])
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["rsi_position"], "aligned")
+        self.assertEqual(result["rsi_cross"], "formed")
+        self.assertEqual(result["rsi_cross_time"], d.index[2].isoformat())
+
+    def test_sell_requires_both_positions_in_four_candles_and_signal_above_on_last(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame([70, 66, 62, 58], [65, 65, 65, 65], side="SELL")
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["rsi_position"], "aligned")
+        self.assertEqual(result["rsi_cross"], "formed")
+
+    def test_buy_rejected_when_all_four_candles_have_rsi_above_signal(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame([38, 39, 40, 42], [35, 35, 35, 35])
+        self.assertEqual(hourly_filter_diagnostic(d)["rsi_cross"], "not_formed")
+
+    def test_buy_rejected_when_last_candle_finishes_with_signal_above_rsi(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame([30, 40, 38, 34], [35, 35, 35, 35])
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["rsi_position"], "opposed")
+        self.assertEqual(result["rsi_cross"], "not_formed")
+
+    def test_sell_rejected_when_last_candle_finishes_with_rsi_above_signal(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame([70, 60, 62, 68], [65, 65, 65, 65], side="SELL")
+        result = hourly_filter_diagnostic(d)
+        self.assertEqual(result["rsi_position"], "opposed")
+        self.assertEqual(result["rsi_cross"], "not_formed")
+
+    def test_transition_candle_must_remain_on_the_correct_logreg_side(self):
+        from scanner import hourly_filter_diagnostic
+        d = self._frame([30, 30, 40, 42], [35, 35, 35, 35],
+                        close=[99, 99, 101, 99])
+        self.assertEqual(hourly_filter_diagnostic(d)["rsi_cross"], "not_formed")
+
+
+class FilterReportButtonTests(unittest.TestCase):
+    def test_report_menu_has_scan_filter_button(self):
+        from scanner import report_menu_keyboard
+        keyboard = report_menu_keyboard([])["inline_keyboard"]
+        callbacks = [button["callback_data"] for row in keyboard for button in row]
+        self.assertIn("report|filters", callbacks)
+
+    def test_filter_report_separates_buy_and_sell(self):
+        from scanner import format_filter_report
+        report = format_filter_report({
+            "updated_at_tehran": "2026-12-28 12:00:00",
+            "scanned_symbols": 120,
+            "filter_diagnostics": {
+                "BUY": {"logreg_direction": 60, "rsi_position_aligned": 20,
+                        "rsi_position_opposed": 10, "rsi_position_unknown": 2,
+                        "rsi_cross_formed": 8, "rsi_cross_not_formed": 22,
+                        "rsi_cross_unknown": 2, "macd_aligned": 12,
+                        "macd_opposed": 15, "macd_unknown": 5,
+                        "technical_rating_aligned": 9, "technical_rating_opposed": 11,
+                        "technical_rating_unknown": 2, "all_oscillator_filters_pass": 5},
+                "SELL": {"logreg_direction": 60, "rsi_position_aligned": 18,
+                         "rsi_position_opposed": 12, "rsi_position_unknown": 1,
+                         "rsi_cross_formed": 7, "rsi_cross_not_formed": 24,
+                         "rsi_cross_unknown": 1, "macd_aligned": 13,
+                         "macd_opposed": 14, "macd_unknown": 4,
+                         "technical_rating_aligned": 8, "technical_rating_opposed": 12,
+                         "technical_rating_unknown": 1, "all_oscillator_filters_pass": 4},
+            },
+        })
+        self.assertIn("BUY | شیب مثبت", report)
+        self.assertIn("SELL | شیب منفی", report)
+        self.assertIn("قبول 8 | رد 22 | نامشخص 2", report)
+        self.assertIn("قبول 7 | رد 24 | نامشخص 1", report)
+        self.assertIn("عبور از تمام فیلترهای 1h: 5", report)
+        self.assertIn("عبور از تمام فیلترهای 1h: 4", report)
+
+
+class TenMinuteTriggerTests(unittest.TestCase):
+    def test_aggregate_10m_uses_complete_closed_5m_pairs(self):
+        from scanner import aggregate_10m_candles
+        index = pd.date_range('2026-01-01T00:00:00Z', periods=6, freq='5min')
+        frame = pd.DataFrame({'open':[1,2,3,4,5,6], 'high':[2,3,4,5,6,7], 'low':[0,1,2,3,4,5], 'close':[1.5,2.5,3.5,4.5,5.5,6.5], 'volume':[10,20,30,40,50,60]}, index=index)
+        result = aggregate_10m_candles(frame, pd.Timestamp('2026-01-01T00:31:00Z'))
+        self.assertEqual(len(result), 3)
+        self.assertEqual(result.iloc[0]['open'], 1)
+        self.assertEqual(result.iloc[0]['close'], 2.5)
+        self.assertEqual(result.iloc[0]['volume'], 30)
+
+    def test_aggregate_10m_drops_incomplete_pair(self):
+        from scanner import aggregate_10m_candles
+        index = pd.to_datetime(['2026-01-01T00:00:00Z','2026-01-01T00:05:00Z','2026-01-01T00:10:00Z'])
+        frame = pd.DataFrame({'open':[1,2,3], 'high':[2,3,4], 'low':[0,1,2], 'close':[1.5,2.5,3.5], 'volume':[10,20,30]}, index=index)
+        result = aggregate_10m_candles(frame, pd.Timestamp('2026-01-01T00:21:00Z'))
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.index[0], pd.Timestamp('2026-01-01T00:00:00Z'))
+
+    def test_five_minute_trigger_is_available(self):
+        from scanner import trigger_5m
+        self.assertTrue(callable(trigger_5m))
+
+
+class SmartEntryTriggerTests(unittest.TestCase):
+    def test_two_closed_histogram_tips_define_hourly_macd_direction(self):
+        from scanner import histogram_tip_slope, histogram_tip_slope_matches_side
+        self.assertAlmostEqual(histogram_tip_slope([0.2, 0.5]), 0.3)
+        self.assertTrue(histogram_tip_slope_matches_side([0.2, 0.5], "BUY"))
+        self.assertTrue(histogram_tip_slope_matches_side([-0.2, -0.5], "SELL"))
+        self.assertFalse(histogram_tip_slope_matches_side([0.5, 0.2], "BUY"))
+        self.assertFalse(histogram_tip_slope_matches_side([-0.5, -0.2], "SELL"))
+        self.assertFalse(histogram_tip_slope_matches_side([0.2, 0.2], "BUY"))
+        self.assertIsNone(histogram_tip_slope([0.2]))
+
+    def test_hourly_box_reentry_rechecks_live_histogram_slope_and_rsi_only(self):
+        from scanner import hourly_box_reentry_matches_side
+        buy = pd.DataFrame({
+            "macd_hist": [-0.5, -0.3],
+            "rsi": [42.0, 55.0], "rsi_sig": [45.0, 50.0],
+            # MACD line ordering is deliberately opposite and must not matter.
+            "macd": [-2.0, -2.0], "macd_sig": [-1.0, -1.0],
+        })
+        sell = pd.DataFrame({
+            "macd_hist": [0.5, 0.3],
+            "rsi": [58.0, 45.0], "rsi_sig": [55.0, 50.0],
+            "macd": [2.0, 2.0], "macd_sig": [1.0, 1.0],
+        })
+        self.assertTrue(hourly_box_reentry_matches_side({"side": "BUY"}, buy))
+        self.assertTrue(hourly_box_reentry_matches_side({"side": "SELL"}, sell))
+        buy_bad_rsi = buy.copy()
+        buy_bad_rsi.loc[1, ["rsi", "rsi_sig"]] = [49.0, 50.0]
+        self.assertFalse(hourly_box_reentry_matches_side({"side": "BUY"}, buy_bad_rsi))
+        buy_bad_slope = buy.copy()
+        buy_bad_slope.loc[1, "macd_hist"] = -0.6
+        self.assertFalse(hourly_box_reentry_matches_side({"side": "BUY"}, buy_bad_slope))
+        sell_bad_rsi = sell.copy()
+        sell_bad_rsi.loc[1, ["rsi", "rsi_sig"]] = [51.0, 50.0]
+        self.assertFalse(hourly_box_reentry_matches_side({"side": "SELL"}, sell_bad_rsi))
+        sell_bad_slope = sell.copy()
+        sell_bad_slope.loc[1, "macd_hist"] = 0.6
+        self.assertFalse(hourly_box_reentry_matches_side({"side": "SELL"}, sell_bad_slope))
+
+    def test_histogram_tip_shape_detects_buy_valley_and_sell_peak(self):
+        from scanner import histogram_tip_shape
+        buy_ok, _ = histogram_tip_shape([0.4, 0.1, 0.2, 0.5], "BUY")
+        sell_ok, _ = histogram_tip_shape([-0.4, -0.1, -0.2, -0.5], "SELL")
+        self.assertTrue(buy_ok)
+        self.assertTrue(sell_ok)
+
+    def test_histogram_tip_shape_rejects_opposite_direction(self):
+        from scanner import histogram_tip_shape
+        self.assertFalse(histogram_tip_shape([0.4, 0.1, 0.2, 0.5], "SELL")[0])
+        self.assertFalse(histogram_tip_shape([-0.4, -0.1, -0.2, -0.5], "BUY")[0])
+
+    def test_15m_requires_a_real_histogram_valley_not_monotonic_alignment(self):
+        from scanner import trigger_15m
+        from unittest.mock import patch
+        index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
+        d = pd.DataFrame({
+            "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
+            "close": [101.0] * 50, "ema20": [100.0] * 50,
+            "macd_hist": [0.0] * 50,
+        }, index=index)
+        d.loc[index[-3], ["macd", "macd_sig", "macd_hist"]] = [0.3, 0.1, 0.2]
+        d.loc[index[-2], ["macd", "macd_sig", "macd_hist"]] = [0.4, 0.1, 0.3]
+        d.loc[index[-1], ["macd", "macd_sig", "macd_hist"]] = [0.5, 0.1, 0.4]
+        with patch("scanner.indicators", return_value=d):
+            result = trigger_15m(
+                d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
+                rsi_cross_time=index[-5].isoformat(),
+            )
+        self.assertIsNone(result)
+
+    def test_5m_trigger_ignores_the_unclosed_latest_candle(self):
+        from scanner import trigger_5m
+        from unittest.mock import patch
+        now = pd.Timestamp("2026-12-28T12:02:00Z")
+        index = pd.date_range(end="2026-12-28T12:00:00Z", periods=30, freq="5min")
+        d = pd.DataFrame({
+            "open": [99.0] * 30, "high": [100.0] * 30,
+            "low": [98.0] * 30, "close": [99.0] * 30,
+            "volume": [100.0] * 30, "ema20": [98.0] * 30,
+            "ema9": [99.0] * 30, "ema21": [98.5] * 30,
+            "macd_hist": [0.1, 0.2, 0.3] * 10,
+        }, index=index)
+        # This would be a breakout if the still-open 12:00 candle were used.
+        d.iloc[-1, d.columns.get_loc("close")] = 101.0
+        d.iloc[-1, d.columns.get_loc("high")] = 102.0
+        with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
+            result = trigger_5m(d, "BUY", now=now)
+        self.assertIsNone(result)
+
+
+class LogRegRsiCrossoverDirectionTests(unittest.TestCase):
+    def _frame(self, side):
+        index = pd.date_range("2026-12-28T00:00:00Z", periods=4, freq="1h")
+        if side == "BUY":
+            return pd.DataFrame({
+                "rsi": [30.0, 30.0, 40.0, 42.0],
+                "rsi_sig": [35.0, 35.0, 35.0, 36.0],
+                "close": [99.0, 99.0, 99.0, 99.0],
+                "lr_mid": [100.0, 100.0, 100.0, 100.0],
+            }, index=index)
+        return pd.DataFrame({
+            "rsi": [40.0, 40.0, 30.0, 28.0],
+            "rsi_sig": [35.0, 35.0, 35.0, 34.0],
+            "close": [101.0, 101.0, 101.0, 101.0],
+            "lr_mid": [100.0, 100.0, 100.0, 100.0],
+        }, index=index)
+
+    def test_buy_cross_must_be_below_logreg_midline(self):
+        from scanner import find_rsi_transition
+        d = self._frame("BUY")
+        self.assertEqual(find_rsi_transition(d, "BUY"), 2)
+        d.loc[d.index[2], "close"] = 100.5
+        self.assertIsNone(find_rsi_transition(d, "BUY"))
+
+    def test_sell_cross_must_be_above_logreg_midline(self):
+        from scanner import find_rsi_transition
+        d = self._frame("SELL")
+        self.assertEqual(find_rsi_transition(d, "SELL"), 2)
+        d.loc[d.index[2], "close"] = 99.5
+        self.assertIsNone(find_rsi_transition(d, "SELL"))
+
+    def test_cross_direction_must_match_logreg_slope_direction(self):
+        from scanner import find_rsi_transition
+        self.assertIsNone(find_rsi_transition(self._frame("BUY"), "SELL"))
+        self.assertIsNone(find_rsi_transition(self._frame("SELL"), "BUY"))
+
+    def test_signal_gate_rechecks_crossover_axis_side_for_buy_and_sell(self):
+        from scanner import rsi_cross_axis_matches_side
+        self.assertTrue(rsi_cross_axis_matches_side({
+            "side": "BUY", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
+            "rsi_cross_rsi": 55.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": 0.2,
+        }))
+        self.assertTrue(rsi_cross_axis_matches_side({
+            "side": "SELL", "rsi_cross_price": 101.0, "rsi_cross_lr_mid": 100.0,
+            "rsi_cross_rsi": 45.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2,
+        }))
+        for invalid in (
+            {"side": "BUY", "rsi_cross_price": 101.0, "rsi_cross_lr_mid": 100.0,
+             "rsi_cross_rsi": 55.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": 0.2},
+            {"side": "SELL", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
+             "rsi_cross_rsi": 45.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
+            {"side": "BUY", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
+             "rsi_cross_rsi": 45.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": 0.2},
+            {"side": "SELL", "rsi_cross_price": 101.0, "rsi_cross_lr_mid": 100.0,
+             "rsi_cross_rsi": 55.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
+            {"side": "BUY", "rsi_cross_price": 99.0, "rsi_cross_lr_mid": 100.0,
+             "rsi_cross_rsi": 55.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
+            {"side": "SELL", "rsi_cross_price": None, "rsi_cross_lr_mid": 100.0,
+             "rsi_cross_rsi": 45.0, "rsi_cross_signal": 50.0, "logreg_slope_pct": -0.2},
+        ):
+            self.assertFalse(rsi_cross_axis_matches_side(invalid))
+
+
+class BigBelugaLogRegressionChannelTests(unittest.TestCase):
+    def test_nexus_channel_uses_300_candle_log_residual_deviation_and_rsi_overlay(self):
+        from charts import log_channel
+        import math
+        rows = [
+            {"close": 100.0 * math.exp(i * 0.001 + math.sin(i / 9.0) * 0.018)}
+            for i in range(300)
+        ]
+        upper, middle, lower, oscillator, signal = log_channel(rows)
+        self.assertEqual(len(middle), 300)
+        self.assertEqual(len(upper), 300)
+        self.assertEqual(len(lower), 300)
+        self.assertEqual(len(oscillator), 300)
+        self.assertEqual(len(signal), 300)
+        self.assertTrue(all(u > m > lo for u, m, lo in zip(upper, middle, lower)))
+        self.assertAlmostEqual(
+            math.log(upper[-1] / middle[-1]),
+            math.log(middle[-1] / lower[-1]),
+            places=10,
+        )
+
+    def test_channel_requires_full_300_candle_lookback(self):
+        from charts import log_channel
+        rows = [{"close": 100.0 + i} for i in range(299)]
+        self.assertEqual(log_channel(rows), ([], [], [], [], []))
+
+    def test_scanner_logreg_default_is_300_candles(self):
+        import scanner
+        self.assertEqual(scanner.LOOKBACK, 300)
+
+
+class CompactTopTenReportTests(unittest.TestCase):
+    def test_top10_contains_only_requested_fields_and_independent_rating_dots(self):
+        from scanner import format_candidate_report
+        report = format_candidate_report({
+            "updated_at_tehran": "2026-12-28 17:00:00",
+            "candidates": [{
+                "symbol": "PF_ETHUSD", "side": "BUY", "average_score": 82.4,
+                "hourly_fatigue_score": 24, "rsi_value": 55, "rsi_signal": 50,
+                "macd_value": 1.2, "macd_signal": 0.8, "macd_hist_slope": 0.2,
+                "technical_ratings_all": {
+                    "5m": "BULLISH", "15m": "BEARISH", "30m": "NEUTRAL",
+                    "1h": None, "4h": "BULLISH", "1d": "BEARISH",
+                },
+                "trigger_15m_pass": True, "trigger_5m_pass": False,
+            }],
+        })
+        self.assertIn("🟢 BUY PF_ETHUSD", report)
+        self.assertIn("امتیاز میانگین: 82.4/100", report)
+        self.assertIn("خستگی 1h: 24/100", report)
+        self.assertIn("5m 🟢 | 15m 🔴 | 30m 🟡 | 1h ⚪ | 4h 🟢 | 1d 🔴", report)
+        self.assertIn("وضعیت بیت‌کوین | 1h", report)
+        self.assertIn("شیب محور میانی LogReg", report)
+        self.assertIn("تریگر 15m: ✓ | تریگر 5m: ✗", report)
+        self.assertNotIn("موقعیت RSI 1h", report)
+        self.assertIn("MACD بیت‌کوین | 1h", report)
+        self.assertNotIn("محور میانی LogReg ارز", report)
+        self.assertNotIn("باکس", report)
+
+    def test_neutral_or_missing_rating_is_gray(self):
+        from scanner import technical_rating_dot
+        self.assertEqual(technical_rating_dot("NEUTRAL"), "🟡")
+        self.assertEqual(technical_rating_dot(None), "⚪")
+        self.assertEqual(technical_rating_dot("BULLISH"), "🟢")
+        self.assertEqual(technical_rating_dot("BEARISH"), "🔴")
+
+
+class AutomaticSignalReportTests(unittest.TestCase):
+    def _entry(self, side="BUY"):
+        return {
+            "side": side, "symbol": "PF_ETHUSD",
+            "technical_ratings_all": {
+                "5m": "BULLISH", "15m": "BEARISH", "30m": "NEUTRAL",
+                "1h": "BULLISH", "4h": "BEARISH", "1d": "BULLISH",
+            },
+            "price": 100.0, "stop_loss": 98.0, "stop_distance_pct": 2.0,
+            "leverage": 15.0, "tp_24h": 105.0, "risk_reward": 2.5,
+            "logreg_slope_pct": 0.2, "zone_low": 98.0, "zone_high": 99.0,
+            "lr_mid": 101.0, "rsi_value": 60.0, "rsi_signal": 55.0,
+            "rsi_cross_price": 97.0, "rsi_cross_lr_mid": 99.0,
+            "rsi_cross_axis_position": "زیر محور میانی",
+            "macd_hist_slope": 0.1, "macd_value": 1.2, "macd_signal": 0.8,
+            "hourly_fatigue_score": 20, "hourly_fatigue_status": "clear",
+            "hourly_fatigue_evidence_groups": 0,
+            "trigger_15m": "2026-12-28T11:45:00+00:00",
+            "trigger_5m": "2026-12-28T11:55:00+00:00",
+            "rsi_cross": "2026-12-28T09:00:00+00:00",
+        }
+
+    def test_signal_starts_with_direction_label_then_six_asset_rating_dots(self):
+        from scanner import format_signal_message
+        message = format_signal_message(self._entry(), now="2026-12-28T12:00:00Z")
+        lines = message.splitlines()
+        self.assertEqual(lines[0], "🟢 سیگنال خودکار")
+        self.assertEqual(lines[1], "🟢 🔴 🟡 🟢 🔴 🟢 | PF_ETHUSD | ستاپ BUY")
+        self.assertLess(message.index("🟢 🔴 🟡 🟢 🔴 🟢"), message.index("PF_ETHUSD"))
+
+    def test_sell_signal_uses_red_automatic_label(self):
+        from scanner import format_signal_message
+        message = format_signal_message(self._entry("SELL"), now="2026-12-28T12:00:00Z")
+        self.assertTrue(message.startswith("🔴 سیگنال خودکار\n"))
+
+    def test_elapsed_trigger_and_asset_cross_ages_are_reported(self):
+        from scanner import format_signal_message
+        message = format_signal_message(self._entry(), now="2026-12-28T12:00:00Z")
+        self.assertIn("مدت گذشته از تریگر 15m: 15 دقیقه", message)
+        self.assertIn("مدت گذشته از تریگر 5m: 5 دقیقه", message)
+        self.assertIn("مدت گذشته از تقاطع RSI یک‌ساعته ارز: 3 ساعت و 0 دقیقه", message)
+
+    def test_btc_context_reports_latest_rsi_side_cross_age_and_six_rating_dots(self):
+        from scanner import format_signal_message
+        btc = {
+            "btc_rsi_direction": "نزولی",
+            "btc_rsi_relation": "RSI پایین‌تر از Signal",
+            "btc_rsi_value": 44.25,
+            "btc_rsi_signal": 51.75,
+            "btc_rsi_cross_time": "2026-12-28T10:00:00+00:00",
+            "btc_rsi_cross_axis_position": "بالای محور میانی",
+            "btc_rsi_cross_price": 101.0,
+            "btc_rsi_cross_lr_mid": 100.0,
+            "btc_lr_slope_pct": -0.12,
+            "btc_lr_slope_direction": "منفی و رو به پایین",
+            "btc_technical_ratings_all": {
+                "5m": "BEARISH", "15m": "BEARISH", "30m": "NEUTRAL",
+                "1h": "BULLISH", "4h": "BEARISH", "1d": "BULLISH",
+            },
+        }
+        message = format_signal_message(self._entry(), btc, now="2026-12-28T12:00:00Z")
+        self.assertIn("آخرین تقاطع RSI: 2 ساعت و 0 دقیقه قبل", message)
+        self.assertIn("وضعیت فعلی دو خط RSI: RSI 44.25 در برابر Signal 51.75؛ RSI پایین‌تر از Signal", message)
+        self.assertIn("Technical Rating بیت‌کوین (5m، 15m، 30m، 1h، 4h، 1d): 🔴 🔴 🟡 🟢 🔴 🟢", message)
+        self.assertIn("اهرم نظری است؛ کارمزد، فاندینگ، لغزش و سقف اهرم صرافی لحاظ نشده است.", message)
+        self.assertIn("محل تقاطع: بالای محور میانی", message)
+        self.assertIn("شیب محور میانی LogReg: -0.12000% (منفی و رو به پایین)", message)
+        self.assertTrue(message.splitlines()[-1].startswith("شش دایره Technical Rating بیت‌کوین"))
+
+    def test_btc_context_includes_latest_close_position_and_hourly_macd(self):
+        from scanner import build_btc_signal_context, format_btc_signal_context
+        index = pd.date_range("2026-12-28T08:00:00Z", periods=3, freq="1h")
+        frame = pd.DataFrame({
+            "rsi": [40.0, 60.0, 62.0], "rsi_sig": [50.0, 50.0, 51.0],
+            "close": [99.0, 102.0, 103.0], "lr_mid": [100.0, 101.0, 102.0],
+            "lr_slope_pct": [0.1, 0.2, 0.3],
+            "macd": [-0.8, -0.3, 0.2], "macd_sig": [-0.9, -0.4, 0.1],
+            "macd_hist": [0.1, 0.1, 0.1],
+        }, index=index)
+        context = build_btc_signal_context(frame)
+        self.assertEqual(context["btc_last_close_axis_position"], "بالاتر از خط میانی")
+        self.assertEqual(context["btc_macd_relation"], "MACD بالاتر از Signal")
+        self.assertEqual(context["btc_macd_zero_position"], "مثبت")
+        report = format_btc_signal_context(context, now="2026-12-28T12:00:00Z")
+        self.assertIn("موقعیت آخرین کندل بسته‌شده 1h", report)
+        self.assertIn("MACD بیت‌کوین | 1h", report)
+        self.assertIn("MACD بالاتر از Signal", report)
+        self.assertIn("هیستوگرام", report)
+
+    def test_latest_rsi_cross_uses_most_recent_closed_candle_transition(self):
+        from scanner import latest_rsi_cross_time
+        index = pd.date_range("2026-12-28T00:00:00Z", periods=5, freq="1h")
+        d = pd.DataFrame({
+            "rsi": [40, 60, 65, 45, 40],
+            "rsi_sig": [50, 50, 50, 50, 50],
+        }, index=index)
+        self.assertEqual(latest_rsi_cross_time(d), index[3].isoformat())
+        from scanner import latest_rsi_cross_index
+        self.assertEqual(latest_rsi_cross_index(d), 3)
+
+    def test_btc_context_extracts_cross_axis_and_logreg_slope(self):
+        from scanner import build_btc_signal_context
+        index = pd.date_range("2026-12-28T08:00:00Z", periods=3, freq="1h")
+        frame = pd.DataFrame({
+            "rsi": [40.0, 60.0, 62.0],
+            "rsi_sig": [50.0, 50.0, 51.0],
+            "close": [99.0, 102.0, 103.0],
+            "lr_mid": [100.0, 101.0, 102.0],
+            "lr_slope_pct": [0.1, 0.2, 0.3],
+        }, index=index)
+        context = build_btc_signal_context(frame)
+        self.assertEqual(context["btc_rsi_cross_time"], index[1].isoformat())
+        self.assertEqual(context["btc_rsi_relation"], "RSI بالاتر از Signal")
+        self.assertEqual(context["btc_rsi_value"], 62.0)
+        self.assertEqual(context["btc_rsi_signal"], 51.0)
+        self.assertEqual(context["btc_rsi_cross_axis_position"], "بالای محور میانی")
+        self.assertEqual(context["btc_last_close"], 103.0)
+        self.assertEqual(context["btc_last_close_lr_mid"], 102.0)
+        self.assertEqual(context["btc_last_close_axis_position"], "بالاتر از خط میانی")
+        self.assertEqual(context["btc_macd_value"], None)
+        self.assertAlmostEqual(context["btc_lr_slope_pct"], 0.3)
+
+    def test_missing_timestamps_are_reported_as_unknown(self):
+        from scanner import elapsed_duration
+        self.assertEqual(elapsed_duration(None, now="2026-12-28T12:00:00Z"), "نامشخص")
+
+
+class StableSignalIdentityTests(unittest.TestCase):
+    def test_signal_is_deduplicated_by_original_setup_time_not_scan_candle(self):
+        from scanner import signal_already_sent
+        state = {
+            "saved_signals": [{
+                "symbol": "PF_TESTUSD", "side": "BUY",
+                "setup_time": "2026-12-28T10:00:00+00:00",
+                "hour_candle": "2026-12-28T12:00:00+00:00",
+                "signal_key": "PF_TESTUSD:BUY:2026-12-28T12:00:00+00:00",
+            }],
+        }
+        self.assertTrue(signal_already_sent(
+            state, "PF_TESTUSD",
+            "PF_TESTUSD:BUY:2026-12-28T13:00:00+00:00",
+            "BUY", "2026-12-28T10:00:00+00:00",
+        ))
+
+    def test_archive_persists_btc_context_and_stable_setup_key(self):
+        from scanner import archive_signal
+        state = {}
+        entry = {
+            "symbol": "PF_TESTUSD", "side": "SELL",
+            "setup_time": "2026-12-28T10:00:00+00:00",
+            "rsi_cross": "2026-12-28T10:00:00+00:00",
+        }
+        btc = {"btc_rsi_direction": "نزولی", "btc_lr_slope_pct": -0.1}
+        self.assertTrue(archive_signal(
+            state, entry, "PF_TESTUSD:SELL:2026-12-28T10:00:00+00:00", btc
+        ))
+        self.assertIn(
+            "PF_TESTUSD:SELL:2026-12-28T10:00:00+00:00",
+            state["sent_setup_keys"],
+        )
+        self.assertEqual(state["saved_signals"][0]["btc_context"], btc)
+
+
+class TopTenReserveTests(unittest.TestCase):
+    def _candidate(self, symbol, rank=1, setup_time="2026-12-28T08:00:00+00:00"):
+        return {
+            "symbol": symbol, "side": "BUY", "setup_time": setup_time,
+            "rank": rank, "average_score": 90.0 - rank,
+        }
+
+    def test_only_a_rank_displaced_former_top10_member_enters_reserve(self):
+        from scanner import update_top10_reserve
+        state = {"top10_members": [{
+            "symbol": "PF_OLD", "side": "BUY",
+            "setup_time": "2026-12-28T08:00:00+00:00",
+            "last_top10_at": "2026-12-28T09:00:00+00:00",
+        }]}
+        ranked = [self._candidate("PF_NEW", 1), self._candidate("PF_OLD", 11)]
+        reserve = update_top10_reserve(
+            state, ranked, [ranked[0]], now="2026-12-28T10:00:00Z"
+        )
+        self.assertEqual([x["symbol"] for x in reserve], ["PF_OLD"])
+        self.assertEqual(reserve[0]["last_top10_at"], "2026-12-28T09:00:00+00:00")
+        self.assertEqual(reserve[0]["displaced_at"], "2026-12-28T10:00:00+00:00")
+
+    def test_hard_invalidated_or_ineligible_setup_is_removed(self):
+        from scanner import update_top10_reserve
+        old = self._candidate("PF_OLD", 11)
+        old.update({"last_top10_at": "2026-12-28T09:00:00+00:00",
+                    "displaced_at": "2026-12-28T09:30:00+00:00"})
+        state = {"top10_members": [], "top10_reserve": [old]}
+        reserve = update_top10_reserve(
+            state, [self._candidate("PF_OTHER", 1)],
+            [self._candidate("PF_OTHER", 1)], now="2026-12-28T10:00:00Z"
+        )
+        self.assertEqual(reserve, [])
+
+    def test_return_to_top10_promotes_and_deduplicates_reserve_member(self):
+        from scanner import update_top10_reserve
+        old = self._candidate("PF_OLD", 11)
+        old.update({"last_top10_at": "2026-12-28T09:00:00+00:00",
+                    "displaced_at": "2026-12-28T09:30:00+00:00"})
+        state = {"top10_members": [], "top10_reserve": [old]}
+        promoted = self._candidate("PF_OLD", 1)
+        reserve = update_top10_reserve(
+            state, [promoted], [promoted], now="2026-12-28T10:00:00Z"
+        )
+        self.assertEqual(reserve, [])
+        self.assertEqual([x["symbol"] for x in state["top10_members"]], ["PF_OLD"])
+
+    def test_reserve_is_capped_at_ten_and_newest_displacement_wins(self):
+        from scanner import update_top10_reserve
+        previous = []
+        ranked = [self._candidate("PF_MAIN", 1)]
+        for i in range(12):
+            symbol = f"PF_OLD{i:02d}"
+            previous.append({
+                "symbol": symbol, "side": "BUY",
+                "setup_time": "2026-12-28T08:00:00+00:00",
+                "last_top10_at": f"2026-12-28T{str(i).zfill(2)}:00:00+00:00",
+            })
+            ranked.append(self._candidate(symbol, i + 11))
+        state = {"top10_members": previous}
+        reserve = update_top10_reserve(
+            state, ranked, [ranked[0]], now="2026-12-28T12:00:00Z"
+        )
+        self.assertEqual(len(reserve), 10)
+        self.assertEqual(reserve[0]["symbol"], "PF_OLD11")
+        self.assertNotIn("PF_OLD00", [x["symbol"] for x in reserve])
+
+    def test_changed_setup_identity_does_not_inherit_old_reserve_slot(self):
+        from scanner import update_top10_reserve
+        old = self._candidate("PF_OLD", 11, "2026-12-28T07:00:00+00:00")
+        old["displaced_at"] = "2026-12-28T09:30:00+00:00"
+        state = {"top10_members": [], "top10_reserve": [old]}
+        new_setup = self._candidate("PF_OLD", 11, "2026-12-28T10:00:00+00:00")
+        reserve = update_top10_reserve(
+            state, [new_setup], [self._candidate("PF_MAIN", 1)],
+            now="2026-12-28T11:00:00Z"
+        )
+        self.assertEqual(reserve, [])
+
+
+class TopTenPersistencePolicyTests(unittest.TestCase):
+    def test_rsi_cross_age_is_measured_from_cross_not_box_creation(self):
+        from scanner import setup_timestamp_age_hours
+        now = pd.Timestamp("2026-12-28T12:00:00Z")
+        self.assertAlmostEqual(
+            setup_timestamp_age_hours("2026-12-28T09:00:00Z", now=now), 3.0
+        )
+        self.assertLess(
+            setup_timestamp_age_hours("2026-12-28T10:30:00Z", now=now), 3.0
+        )
+
+    def test_report_menu_has_top10_button_and_only_supplied_current_symbols(self):
+        from scanner import report_menu_keyboard
+        keyboard = report_menu_keyboard(["PF_BTCUSD", "PF_ETHUSD"])
+        buttons = [
+            button for row in keyboard["inline_keyboard"] for button in row
+        ]
+        callbacks = [button["callback_data"] for button in buttons]
+        self.assertIn("report|btc", callbacks)
+        btc_button = next(button for button in buttons if button["callback_data"] == "report|btc")
+        self.assertEqual(btc_button["text"], "₿ آخرین وضعیت بیت‌کوین")
+        self.assertIn("report|top10", callbacks)
+        self.assertIn("asset|PF_BTCUSD", callbacks)
+        self.assertIn("asset|PF_ETHUSD", callbacks)
+        self.assertNotIn("asset|PF_XRPUSD", callbacks)
+
+
+class HourlyFatigueEligibilityTests(unittest.TestCase):
+    def test_only_healthy_fatigue_status_passes_candidate_and_signal_gate(self):
+        from scanner import hourly_fatigue_allows_candidate
+        self.assertTrue(hourly_fatigue_allows_candidate({"status": "healthy"}))
+        for status in ("caution", "blocked", "unknown", "clear", None):
+            with self.subTest(status=status):
+                self.assertFalse(hourly_fatigue_allows_candidate({"status": status}))
+        self.assertFalse(hourly_fatigue_allows_candidate(None))
+        self.assertFalse(hourly_fatigue_allows_candidate({}))
+
+
+class PersistentCrossBoxEligibilityTests(unittest.TestCase):
+    def _candidate(self, side):
+        buy = side == "BUY"
+        return {
+            "symbol": "PF_PERSIST",
+            "side": side,
+            "rsi_cross": "2026-12-28T08:00:00+00:00",
+            "rsi_cross_price": 99.0 if buy else 101.0,
+            "rsi_cross_lr_mid": 100.0,
+            "rsi_cross_rsi": 55.0 if buy else 45.0,
+            "rsi_cross_signal": 50.0,
+            "logreg_slope_pct": 0.25 if buy else -0.25,
+            "macd_hist_slope": 0.12 if buy else -0.12,
+            "macd_cross": "2026-12-28T07:00:00+00:00",
+            "macd_cross_value": -0.1 if buy else 0.1,
+            "macd_cross_signal": -0.2 if buy else 0.2,
+            "macd_cross_zero_position": "زیر صفر" if buy else "بالای صفر",
+            "zone_low": 98.0 if buy else 100.0,
+            "zone_high": 100.0 if buy else 102.0,
+            "rank_score": 0.25,
+            "distance_from_24h_extreme_pct": 0.5,
+            # Latest live oscillator lines may have moved against the original setup.
+            "rsi_value": 45.0 if buy else 55.0,
+            "rsi_signal": 50.0,
+        }
+
+    def test_confirmed_buy_and_sell_setups_survive_later_rsi_line_recross(self):
+        from scanner import candidate_report_eligible
+        for side in ("BUY", "SELL"):
+            with self.subTest(side=side):
+                candidate = self._candidate(side)
+                # MACD cross and zero-axis position are not required.
+                candidate.pop("macd_cross", None)
+                candidate.pop("macd_cross_value", None)
+                candidate.pop("macd_cross_signal", None)
+                candidate.pop("macd_cross_zero_position", None)
+                # MACD/Signal line ordering is irrelevant; only the histogram-tip
+                # slope recorded from the last two closed 1h bars is checked.
+                candidate["macd_setup_value"] = -1.0 if side == "BUY" else 1.0
+                candidate["macd_setup_signal"] = 1.0 if side == "BUY" else -1.0
+                self.assertTrue(candidate_report_eligible(candidate))
+
+    def test_combined_top10_can_rank_both_directions_after_live_rsi_recross(self):
+        from scanner import rank_candidates
+        buy = self._candidate("BUY")
+        sell = self._candidate("SELL")
+        sell["symbol"] = "PF_PERSIST_SELL"
+        ranked = rank_candidates([buy, sell], limit=10)
+        self.assertEqual({x["side"] for x in ranked}, {"BUY", "SELL"})
+
+    def test_fixed_box_survives_exit_and_reentry_without_new_rsi_or_macd_cross(self):
+        from scanner import update_active_setups
+        now = pd.Timestamp("2026-12-28T12:00:00Z")
+        state = {"active_setups": {
+            "PF_PERSIST": {
+                **self._candidate("BUY"),
+                "identity": "BUY:2026-12-28T08:00:00+00:00",
+                "setup_time": "2026-12-28T08:00:00+00:00",
+                "box_created_at": "2026-12-28T08:00:00+00:00",
+            }
+        }}
+        outside = update_active_setups(
+            state, None, "PF_PERSIST", 101.0, 0.25, now=now
+        )
+        self.assertIsNotNone(outside)
+        self.assertFalse(outside["in_zone"])
+        returned = update_active_setups(
+            state, None, "PF_PERSIST", 99.0, 0.25, now=now
+        )
+        self.assertIsNotNone(returned)
+        self.assertTrue(returned["in_zone"])
+        self.assertEqual(returned["zone_low"], 98.0)
+        self.assertEqual(returned["zone_high"], 100.0)
+
+class LogRegSideBoxTests(unittest.TestCase):
+    def test_buy_support_and_sell_resistance_are_on_correct_sides_of_midline(self):
+        from scanner import build_price_zone
+        index = pd.date_range("2026-01-01", periods=12, freq="h", tz="UTC")
+        frame = pd.DataFrame({
+            "open": [10.0] * 12, "high": [11.0] * 12,
+            "low": [9.0] * 12, "close": [10.5] * 12,
+        }, index=index)
+        frame.loc[index[2], ["open", "high", "low", "close"]] = [8.8, 9.5, 8.0, 8.5]
+        frame.loc[index[11], ["open", "high", "low", "close"]] = [11.5, 13.0, 11.0, 12.5]
+        buy = build_price_zone(frame, "BUY", lr_mid=10.0)
+        sell = build_price_zone(frame, "SELL", lr_mid=10.0)
+        self.assertIsNotNone(buy)
+        self.assertIsNotNone(sell)
+        self.assertLess(buy["zone_high"], 10.0)
+        self.assertGreater(sell["zone_low"], 10.0)
+
+    def test_box_is_rejected_when_no_support_or_resistance_exists_on_correct_side(self):
+        from scanner import build_price_zone
+        index = pd.date_range("2026-01-01", periods=10, freq="h", tz="UTC")
+        frame = pd.DataFrame({
+            "open": [10.0] * 10, "high": [11.0] * 10,
+            "low": [9.0] * 10, "close": [10.5] * 10,
+        }, index=index)
+        self.assertIsNone(build_price_zone(frame, "BUY", lr_mid=9.0))
+        self.assertIsNone(build_price_zone(frame, "SELL", lr_mid=12.0))
+
+
+
+class TechnicalRatingRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_partial_batch_values_are_merged_with_individual_retry(self):
+        from unittest.mock import AsyncMock, patch
+        import technical_ratings
+
+        batch_rows = [{
+            "s": "KRAKEN:ETHUSD",
+            "d": [None, -0.3, None, 0.2, None, -0.5],
+        }]
+        retry_rows = [{
+            "s": "KRAKEN:ETHUSD",
+            "d": [0.4, None, 0.1, None, -0.2, 0.3],
+        }]
+        with patch.object(
+            technical_ratings, "_request",
+            new=AsyncMock(side_effect=[batch_rows, retry_rows]),
+        ):
+            result = await technical_ratings.fetch_technical_ratings(
+                object(), ["PF_ETHUSD"]
+            )
+
+        ratings = result["PF_ETHUSD"]["ratings"]
+        self.assertEqual(result["PF_ETHUSD"]["status"], "ok")
+        self.assertEqual(ratings, {
+            "5m": "BULLISH",
+            "15m": "BEARISH",
+            "30m": "NEUTRAL",
+            "1h": "BULLISH",
+            "4h": "BEARISH",
+            "1d": "BEARISH",
+        })

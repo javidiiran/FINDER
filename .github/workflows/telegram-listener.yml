@@ -1,0 +1,43 @@
+name: XAUT Direction - Independent Telegram Listener
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scanner.py'
+      - 'telegram_listener.py'
+      - 'charts.py'
+      - 'smc_breakout.py'
+      - 'technical_ratings.py'
+      - 'fatigue_guard.py'
+      - 'requirements.txt'
+      - '.github/workflows/telegram-listener.yml'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: xaut-direction-telegram-listener
+  cancel-in-progress: true
+
+jobs:
+  listener:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run independent Telegram long-poll listener
+        run: python telegram_listener.py
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
