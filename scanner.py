@@ -847,12 +847,14 @@ def trigger_15m(frame, side, now=None, rsi_cross_time=None):
     # as long as they remain inside the latest four closed 15m candles.
     if d.empty or d.index[-1] <= cross_time or len(d) < 4:
         return None
-    recent = d.iloc[-4:]
+    recent = d.iloc[-2:]
     latest = recent.iloc[-1]
     price_aligned = latest.close > latest.ema20 if side == "BUY" else latest.close < latest.ema20
-    shape_ok, confirmation = histogram_tip_shape(recent.macd_hist.to_numpy(), side, 4, require_pivot=True)
-    if shape_ok and price_aligned:
-        return recent.index[int(confirmation)].isoformat()
+    # The 15m trigger now uses only the slope of the line connecting the
+    # latest two CLOSED histogram-bar tips; no pivot or multi-bar shape test.
+    slope_ok = histogram_tip_slope_matches_side(recent.macd_hist.to_numpy(), side)
+    if slope_ok and price_aligned:
+        return recent.index[-1].isoformat()
     return None
 
 
