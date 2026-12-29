@@ -2249,14 +2249,18 @@ class TechnicalRatingRetryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MarketWindowLifecycleTests(unittest.TestCase):
-    def _frame(self, side="BUY", cross_axis_valid=True):
+    def _frame(self, side="BUY", cross_rsi_valid=True, price_axis_valid=True):
         idx = pd.date_range("2026-12-29T00:00:00Z", periods=4, freq="1h")
         if side == "BUY":
-            rsi, signal = [40, 42, 55, 57], [45, 45, 50, 51]
-            close = [99, 99, 99, 99] if cross_axis_valid else [101, 101, 101, 101]
+            # Cross RSI is 46.875 when valid and 53.125 when invalid.
+            rsi = [40, 42, 55, 57] if cross_rsi_valid else [50, 52, 65, 67]
+            signal = [45, 45, 50, 51]
+            close = [99] * 4 if price_axis_valid else [101] * 4
         else:
-            rsi, signal = [60, 58, 45, 43], [55, 55, 50, 49]
-            close = [101, 101, 101, 101] if cross_axis_valid else [99, 99, 99, 99]
+            # Cross RSI is 53.125 when valid and 46.875 when invalid.
+            rsi = [60, 58, 45, 43] if cross_rsi_valid else [50, 48, 35, 33]
+            signal = [55, 55, 50, 49]
+            close = [101] * 4 if price_axis_valid else [99] * 4
         return pd.DataFrame({
             "rsi": rsi, "rsi_sig": signal, "close": close,
             "lr_mid": [100.0] * 4, "lr_slope_pct": [0.25] * 4,
@@ -2277,11 +2281,43 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         self.assertEqual(len(window["history_24h"]), 1)
         self.assertEqual(state["pending_market_window_events"][0]["type"], "opened")
 
-    def test_wrong_side_cross_does_not_open_window(self):
+    def test_price_candle_position_never_blocks_a_valid_buy_cross(self):
         from scanner import update_market_window_history
         state = {}
         window = update_market_window_history(
-            state, self._frame("BUY", False),
+            state, self._frame("BUY", True, False),
+            now=pd.Timestamp("2026-12-29T04:01:00Z")
+        )
+        self.assertTrue(window["open"])
+        self.assertEqual(window["side"], "BUY")
+        self.assertEqual(window["cross_axis_position"], "زیر RSI 50")
+
+    def test_price_candle_position_never_blocks_a_valid_sell_cross(self):
+        from scanner import update_market_window_history
+        state = {}
+        window = update_market_window_history(
+            state, self._frame("SELL", True, False),
+            now=pd.Timestamp("2026-12-29T04:01:00Z")
+        )
+        self.assertTrue(window["open"])
+        self.assertEqual(window["side"], "SELL")
+        self.assertEqual(window["cross_axis_position"], "بالای RSI 50")
+
+    def test_buy_cross_at_or_above_rsi_50_does_not_open_window(self):
+        from scanner import update_market_window_history
+        state = {}
+        window = update_market_window_history(
+            state, self._frame("BUY", False, True),
+            now=pd.Timestamp("2026-12-29T04:01:00Z")
+        )
+        self.assertFalse(window["open"])
+        self.assertEqual(window["history_24h"], [])
+
+    def test_sell_cross_at_or_below_rsi_50_does_not_open_window(self):
+        from scanner import update_market_window_history
+        state = {}
+        window = update_market_window_history(
+            state, self._frame("SELL", False, True),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
         self.assertFalse(window["open"])
@@ -2291,7 +2327,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         from scanner import update_market_window_history
         state = {}
         window = update_market_window_history(
-            state, self._frame("BUY", True),
+            state, self._frame("BUY", True, True),
             now=pd.Timestamp("2026-12-29T12:01:00Z")
         )
         self.assertFalse(window["open"])
@@ -2306,7 +2342,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
             "expires_at": "2026-12-29T07:00:00+00:00", "status": "open",
         }, "last_market_cross_id": "2026-12-29T01:00:00+00:00"}
         window = update_market_window_history(
-            state, self._frame("SELL", False),
+            state, self._frame("SELL", True, False),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
         self.assertFalse(window["open"])
@@ -2322,7 +2358,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
             "expires_at": "2026-12-29T07:00:00+00:00", "status": "open",
         }, "last_market_cross_id": "2026-12-29T00:00:00+00:00"}
         window = update_market_window_history(
-            state, self._frame("BUY", False),
+            state, self._frame("BUY", True, False),
             now=pd.Timestamp("2026-12-29T07:01:00Z")
         )
         self.assertFalse(window["open"])
