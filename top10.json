@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2026-12-29 20:20:35",
+  "updated_at_tehran": "2026-12-29 20:25:45",
   "count": 0,
   "candidates": [],
   "filter_diagnostics": {
@@ -17,9 +17,9 @@
       "macd_aligned": 11,
       "macd_opposed": 1,
       "macd_unknown": 0,
-      "technical_rating_aligned": 19,
-      "technical_rating_opposed": 52,
-      "technical_rating_unknown": 18,
+      "technical_rating_aligned": 0,
+      "technical_rating_opposed": 0,
+      "technical_rating_unknown": 89,
       "all_oscillator_filters_pass": 11
     },
     "SELL": {
@@ -36,9 +36,9 @@
       "macd_aligned": 9,
       "macd_opposed": 1,
       "macd_unknown": 0,
-      "technical_rating_aligned": 66,
-      "technical_rating_opposed": 21,
-      "technical_rating_unknown": 19,
+      "technical_rating_aligned": 0,
+      "technical_rating_opposed": 0,
+      "technical_rating_unknown": 106,
       "all_oscillator_filters_pass": 9
     }
   },
@@ -64,12 +64,12 @@
     "btc_macd_hist_slope": 1.409921329707899,
     "btc_macd_zero_position": "منفی",
     "btc_technical_ratings_all": {
-      "5m": "NEUTRAL",
-      "15m": "BEARISH",
-      "30m": "BEARISH",
-      "1h": "BEARISH",
-      "4h": "BEARISH",
-      "1d": "BEARISH"
+      "5m": null,
+      "15m": null,
+      "30m": null,
+      "1h": null,
+      "4h": null,
+      "1d": null
     },
     "market_window": {
       "open": false,
@@ -77,7 +77,7 @@
       "cross_time": "2026-12-29T07:00:00+00:00",
       "expires_at": "2026-12-29T14:00:00+00:00",
       "remaining_minutes": 0.0,
-      "age_hours": 9.842064150833334,
+      "age_hours": 9.928275201666667,
       "cross_axis_position": "زیر محور میانی",
       "reason": "مهلت هفت‌ساعته تقاطع پایان یافته است",
       "rsi_relation": "RSI پایین‌تر از Signal"
@@ -89,7 +89,7 @@
     "cross_time": "2026-12-29T07:00:00+00:00",
     "expires_at": "2026-12-29T14:00:00+00:00",
     "remaining_minutes": 0.0,
-    "age_hours": 9.842064150833334,
+    "age_hours": 9.928275201666667,
     "cross_axis_position": "زیر محور میانی",
     "reason": "مهلت هفت‌ساعته تقاطع پایان یافته است",
     "rsi_relation": "RSI پایین‌تر از Signal"
