@@ -371,7 +371,7 @@ def hourly_filter_diagnostic(d, technical_rating=None):
         result["rsi_cross_time"] = d.index[cross_index].isoformat()
     elif len(d) >= 4:
         window = d.iloc[-4:]
-        needed = ["rsi", "rsi_sig", "lr_mid", "close"]
+        needed = ["rsi", "rsi_sig"]
         if all(
             col in window and np.isfinite(pd.to_numeric(window[col], errors="coerce")).all()
             for col in needed
