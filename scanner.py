@@ -830,8 +830,25 @@ def histogram_tip_shape(histogram, side, window=4, require_pivot=False):
     return bool(valid), (pivot + 1 if pivot is not None else len(values) - 1) if valid else None
 
 
+def histogram_pivot_confirmation(histogram, side):
+    """Require a real valley/peak in the latest four closed bars and directional follow-through."""
+    values = np.asarray(histogram, dtype=float)[-4:]
+    if len(values) != 4 or not np.isfinite(values).all() or side not in ("BUY", "SELL"):
+        return False
+    for pivot in range(1, 3):
+        if side == "BUY":
+            is_pivot = values[pivot] <= values[pivot - 1] and values[pivot] < values[pivot + 1]
+            confirmed = values[-1] > values[pivot] and values[-1] > values[-2]
+        else:
+            is_pivot = values[pivot] >= values[pivot - 1] and values[pivot] > values[pivot + 1]
+            confirmed = values[-1] < values[pivot] and values[-1] < values[-2]
+        if is_pivot and confirmed:
+            return True
+    return False
+
+
 def trigger_15m(frame, side, now=None, rsi_cross_time=None):
-    """15m trigger: retain conditions 1-5 and 9; replace conditions 6-8 with the latest two-tip slope."""
+    """15m trigger: 40 bars, prior 1h RSI cross, four-bar confirmed histogram pivot, and EMA20 price alignment."""
     if frame is None or len(frame) < 40 or side not in ("BUY", "SELL") or not rsi_cross_time:
         return None
     frame = closed_candles(frame, 15 * 60, now)
@@ -843,36 +860,16 @@ def trigger_15m(frame, side, now=None, rsi_cross_time=None):
     except (TypeError, ValueError):
         return None
     d = indicators(frame).dropna(subset=["ema20", "macd_hist"])
-    # Conditions 1-4: sufficient history, a valid 1h RSI cross, at least
-    # one closed 15m candle after it, and evaluation of the latest four closed bars.
+    # A 15m candle must have closed after the recorded 1h RSI-cross time.
     if d.empty or d.index[-1] <= cross_time or len(d) < 4:
         return None
     recent = d.iloc[-4:]
     values = recent.macd_hist.to_numpy(dtype=float)
-    if not np.isfinite(values).all():
+    if not histogram_pivot_confirmation(values, side):
         return None
-    # Condition 5: a histogram valley for BUY or a peak for SELL must form
-    # inside the latest four closed candles. No extra fitted-slope,
-    # consecutive-change-count, or pivot-confirmation requirements are applied.
-    if side == "BUY":
-        formation_ok = any(
-            values[i] <= values[i - 1] and values[i] < values[i + 1]
-            for i in range(1, len(values) - 1)
-        )
-    else:
-        formation_ok = any(
-            values[i] >= values[i - 1] and values[i] > values[i + 1]
-            for i in range(1, len(values) - 1)
-        )
     latest = recent.iloc[-1]
-    # Condition 9: latest closed price remains on the correct side of EMA20.
     price_aligned = latest.close > latest.ema20 if side == "BUY" else latest.close < latest.ema20
-    # Replacement for conditions 6-8: slope of the line joining only the
-    # latest two CLOSED histogram-bar tips, in the trade direction.
-    slope_ok = histogram_tip_slope_matches_side(values[-2:], side)
-    if formation_ok and price_aligned and slope_ok:
-        return recent.index[-1].isoformat()
-    return None
+    return recent.index[-1].isoformat() if price_aligned else None
 
 
 def aggregate_10m_candles(frame5, now=None):
