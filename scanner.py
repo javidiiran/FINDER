@@ -1623,10 +1623,11 @@ def latest_rsi_cross_time(d):
 
 
 def evaluate_btc_market_window(d, now=None):
-    """Authorize one BTC direction for at most seven hours after its 1h RSI cross."""
+    """Authorize one BTC direction for seven hours using RSI interpolated at its cross only."""
     closed = {"open": False, "side": None, "cross_time": None, "expires_at": None,
               "remaining_minutes": 0.0, "age_hours": None,
-              "cross_axis_position": "نامشخص", "reason": "تقاطع معتبر RSI بیت‌کوین موجود نیست"}
+              "cross_axis_position": "نامشخص", "rsi_at_cross": None,
+              "reason": "تقاطع معتبر RSI بیت‌کوین موجود نیست"}
     if d is None or d.empty or len(d) < 2:
         return closed
     cross_index = latest_rsi_cross_index(d)
@@ -1636,34 +1637,39 @@ def evaluate_btc_market_window(d, now=None):
         cross, previous = d.iloc[cross_index], d.iloc[cross_index - 1]
         previous_diff = float(previous["rsi"]) - float(previous["rsi_sig"])
         current_diff = float(cross["rsi"]) - float(cross["rsi_sig"])
-        price, mid = float(cross["close"]), float(cross["lr_mid"])
-        live_rsi, live_signal = float(d.iloc[-1]["rsi"]), float(d.iloc[-1]["rsi_sig"])
+        cross_snapshot = rsi_cross_axis_snapshot(d, cross_index)
+        rsi_at_cross = float(cross_snapshot["rsi_cross_rsi"])
         cross_at = pd.Timestamp(d.index[cross_index]) + pd.Timedelta(hours=1)
         cross_at = cross_at.tz_localize("UTC") if cross_at.tzinfo is None else cross_at.tz_convert("UTC")
         current_time = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
         current_time = current_time.tz_localize("UTC") if current_time.tzinfo is None else current_time.tz_convert("UTC")
         age_hours = (current_time - cross_at).total_seconds() / 3600.0
-        values = (previous_diff, current_diff, price, mid, live_rsi, live_signal, age_hours)
+        values = (previous_diff, current_diff, rsi_at_cross, age_hours)
         if not all(np.isfinite(v) for v in values) or age_hours < 0:
-            return {**closed, "reason": "داده تقاطع یا زمان آن معتبر نیست"}
+            return {**closed, "reason": "داده تقاطع RSI یا زمان آن معتبر نیست"}
         side = "BUY" if previous_diff < 0 < current_diff else ("SELL" if previous_diff > 0 > current_diff else None)
-        axis_ok = price < mid if side == "BUY" else price > mid if side == "SELL" else False
-        relation_ok = live_rsi > live_signal if side == "BUY" else (live_rsi < live_signal if side == "SELL" else False)
-        axis_position = "زیر محور میانی" if price < mid else "بالای محور میانی" if price > mid else "روی محور میانی"
+        axis_ok = (
+            rsi_at_cross < 50 if side == "BUY"
+            else rsi_at_cross > 50 if side == "SELL"
+            else False
+        )
+        axis_position = (
+            "زیر RSI 50" if rsi_at_cross < 50
+            else "بالای RSI 50" if rsi_at_cross > 50
+            else "روی RSI 50"
+        )
         expires = cross_at + pd.Timedelta(hours=7)
         base = {"side": side, "cross_time": cross_at.isoformat(), "expires_at": expires.isoformat(),
                 "age_hours": age_hours, "remaining_minutes": max(0.0, (expires-current_time).total_seconds()/60.0),
-                "cross_axis_position": axis_position,
-                "rsi_relation": "RSI بالاتر از Signal" if live_rsi > live_signal else ("RSI پایین‌تر از Signal" if live_rsi < live_signal else "RSI برابر Signal")}
+                "cross_axis_position": axis_position, "rsi_at_cross": rsi_at_cross}
         if age_hours > 7.0:
             return {**closed, **base, "side": None, "reason": "مهلت هفت‌ساعته تقاطع پایان یافته است"}
         if not axis_ok:
-            return {**closed, **base, "side": None, "reason": "محل تقاطع در سمت مجاز محور میانی LogReg نیست"}
-        if not relation_ok:
-            return {**closed, **base, "side": None, "reason": "موقعیت فعلی RSI و Signal تقاطع را تأیید نمی‌کند"}
+            return {**closed, **base, "side": None,
+                    "reason": "مقدار RSI در لحظه تقاطع در سمت مجاز RSI 50 نیست"}
         return {**closed, **base, "open": True, "side": side, "reason": "پنجره هفت‌ساعته معتبر است"}
     except (KeyError, TypeError, ValueError, IndexError):
-        return {**closed, "reason": "اطلاعات RSI یا LogReg بیت‌کوین ناقص است"}
+        return {**closed, "reason": "اطلاعات RSI بیت‌کوین ناقص است"}
 
 
 def market_window_allows_side(window, side, now=None):
@@ -1706,14 +1712,20 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
         if cross_id != state.get("last_market_cross_id"):
             state["last_market_cross_id"] = cross_id
             cross_side = "BUY" if previous_diff < 0 < current_diff else "SELL"
-            price, mid = float(cross["close"]), float(cross["lr_mid"])
-            axis_ok = price < mid if cross_side == "BUY" else price > mid
-            axis_position = "زیر محور میانی" if price < mid else "بالای محور میانی" if price > mid else "روی محور میانی"
+            cross_snapshot = rsi_cross_axis_snapshot(d, cross_index)
+            rsi_at_cross = float(cross_snapshot["rsi_cross_rsi"])
+            axis_ok = (
+                rsi_at_cross < 50 if cross_side == "BUY"
+                else rsi_at_cross > 50
+            )
+            axis_position = (
+                "زیر RSI 50" if rsi_at_cross < 50
+                else "بالای RSI 50" if rsi_at_cross > 50
+                else "روی RSI 50"
+            )
             if active and active.get("side") != cross_side:
                 active["ended_at"] = cross_id
-                active["close_reason"] = (
-                    "تقاطع معکوس معتبر" if axis_ok else "تقاطع معکوس نامعتبر از نظر محور؛ فقط برای بستن پنجره"
-                )
+                active["close_reason"] = "تقاطع معکوس RSI؛ پنجره قبلی بسته شد"
                 active["status"] = "closed"
                 store_history(active)
                 pending.append({"type": "closed", "window": dict(active)})
