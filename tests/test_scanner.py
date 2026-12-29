@@ -89,8 +89,8 @@ class CrossTests(unittest.TestCase):
     def test_btc_opposite_cross_replaces_previous_window_direction(self):
         from scanner import evaluate_btc_market_window
         idx = pd.date_range("2026-01-01T00:00:00Z", periods=5, freq="1h")
-        frame = pd.DataFrame({"rsi": [40.0, 42.0, 55.0, 60.0, 43.0],
-                              "rsi_sig": [45.0, 45.0, 50.0, 50.0, 49.0],
+        frame = pd.DataFrame({"rsi": [40.0, 42.0, 55.0, 60.0, 55.0],
+                              "rsi_sig": [45.0, 45.0, 50.0, 50.0, 60.0],
                               "close": [99.0, 99.0, 99.0, 101.0, 101.0],
                               "lr_mid": [100.0] * 5}, index=idx)
         window = evaluate_btc_market_window(frame, now=idx[-1] + pd.Timedelta(hours=1, minutes=1))
@@ -1305,8 +1305,8 @@ class HourlyFilterDiagnosticsTests(unittest.TestCase):
             "lr_mid": [100.0] * 5, "lr_slope_pct": [slope] * 5,
             "close": [99.0 if slope > 0 else 101.0] * 5,
             "rsi": ([30.0, 30.0, 30.0, 30.0, 40.0] if slope > 0
-                    else [70.0, 70.0, 70.0, 70.0, 30.0]),
-            "rsi_sig": [35.0] * 5,
+                    else [70.0, 70.0, 70.0, 70.0, 60.0]),
+            "rsi_sig": ([35.0] * 5 if slope > 0 else [65.0] * 5),
             "macd": ([-2.0, -2.0, -2.0, -2.0, -1.0] if slope > 0
                      else [2.0, 2.0, 2.0, 2.0, 1.0]),
             "macd_sig": ([-1.5] * 5 if slope > 0 else [1.5] * 5),
@@ -2342,7 +2342,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
             "expires_at": "2026-12-29T07:00:00+00:00", "status": "open",
         }, "last_market_cross_id": "2026-12-29T01:00:00+00:00"}
         window = update_market_window_history(
-            state, self._frame("SELL", True, False),
+            state, self._frame("SELL", False, True),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
         self.assertFalse(window["open"])
@@ -2359,7 +2359,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         }, "last_market_cross_id": "2026-12-29T00:00:00+00:00"}
         window = update_market_window_history(
             state, self._frame("BUY", True, False),
-            now=pd.Timestamp("2026-12-29T07:01:00Z")
+            now=pd.Timestamp("2026-12-29T10:01:00Z")
         )
         self.assertFalse(window["open"])
         self.assertEqual(state["pending_market_window_events"][-1]["window"]["ended_at"],
