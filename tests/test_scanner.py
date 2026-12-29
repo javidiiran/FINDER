@@ -2254,12 +2254,12 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         if side == "BUY":
             # Cross RSI is 46.875 when valid and 53.125 when invalid.
             rsi = [40, 42, 55, 57] if cross_rsi_valid else [50, 52, 65, 67]
-            signal = [45, 45, 50, 51]
+            signal = [45, 45, 50, 51] if cross_rsi_valid else [55, 55, 60, 61]
             close = [99] * 4 if price_axis_valid else [101] * 4
         else:
             # Cross RSI is 53.125 when valid and 46.875 when invalid.
             rsi = [60, 58, 45, 43] if cross_rsi_valid else [50, 48, 35, 33]
-            signal = [55, 55, 50, 49]
+            signal = [55, 55, 50, 49] if cross_rsi_valid else [45, 45, 40, 39]
             close = [101] * 4 if price_axis_valid else [99] * 4
         return pd.DataFrame({
             "rsi": rsi, "rsi_sig": signal, "close": close,
