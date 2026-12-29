@@ -1782,7 +1782,7 @@ def format_market_window_report(window):
     for i, item in enumerate(history, 1):
         status = "باز" if item.get("status") == "open" else "بسته"
         lines.append(
-            f"{i}. {item.get('cross_direction', item.get('side', 'نامشخص'))} | "
+            f"{i}. جهت تقاطع: {item.get('cross_direction', item.get('side', 'نامشخص'))} | "
             f"جهت مجاز: {item.get('permitted_direction', 'هیچ‌کدام')} | {status}\n"
             f"شروع: {item.get('started_at') or item.get('cross_time') or 'نامشخص'} | "
             f"پایان: {item.get('ended_at') or ('هنوز باز' if status == 'باز' else 'نامشخص')} | "
