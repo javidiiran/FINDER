@@ -1498,7 +1498,7 @@ def report_menu_keyboard(symbols=None, market_window=None):
     elif isinstance(market_window, dict) and market_window.get("open") and market_window.get("side") == "SELL":
         window_label = "🔴 وضعیت پنجره بازار | SELL"
     else:
-        window_label = "⚪ وضعیت پنجره بازار | بسته"
+        window_label = "⚪ وضعیت پنجره بازار | غیرمجاز"
     rows.append([{"text": window_label, "callback_data": "report|market_window"}])
     return {"inline_keyboard": rows}
 
@@ -1653,6 +1653,103 @@ def market_window_allows_side(window, side):
                 and window.get("side") == side and side in ("BUY", "SELL"))
 
 
+def update_market_window_history(state, d, technical_rating=None, now=None):
+    """Persist BTC window lifecycle events; invalid-side crosses may only close an opposite window."""
+    now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
+    history = state.setdefault("market_window_history", [])
+    pending = state.setdefault("pending_market_window_events", [])
+    active = state.get("active_market_window")
+    cross_index = latest_rsi_cross_index(d) if d is not None and not d.empty else None
+    if cross_index is not None:
+        cross = d.iloc[cross_index]
+        previous = d.iloc[cross_index - 1]
+        previous_diff = float(previous["rsi"]) - float(previous["rsi_sig"])
+        current_diff = float(cross["rsi"]) - float(cross["rsi_sig"])
+        cross_at = pd.Timestamp(d.index[cross_index]) + pd.Timedelta(hours=1)
+        cross_at = cross_at.tz_localize("UTC") if cross_at.tzinfo is None else cross_at.tz_convert("UTC")
+        cross_id = cross_at.isoformat()
+        if cross_id != state.get("last_market_cross_id"):
+            state["last_market_cross_id"] = cross_id
+            cross_side = "BUY" if previous_diff < 0 < current_diff else "SELL"
+            price, mid = float(cross["close"]), float(cross["lr_mid"])
+            axis_ok = price < mid if cross_side == "BUY" else price > mid
+            axis_position = "زیر محور میانی" if price < mid else "بالای محور میانی" if price > mid else "روی محور میانی"
+            if active and active.get("side") != cross_side:
+                active["ended_at"] = cross_id
+                active["close_reason"] = (
+                    "تقاطع معکوس معتبر" if axis_ok else "تقاطع معکوس نامعتبر از نظر محور؛ فقط برای بستن پنجره"
+                )
+                active["status"] = "closed"
+                history.append(active)
+                pending.append({"type": "closed", "window": dict(active)})
+                state["active_market_window"] = None
+                active = None
+            if axis_ok:
+                if active:
+                    active["ended_at"] = cross_id
+                    active["close_reason"] = "تقاطع جدید هم‌جهت؛ شروع بازه هفت‌ساعته جدید"
+                    active["status"] = "closed"
+                    history.append(active)
+                    pending.append({"type": "closed", "window": dict(active)})
+                expires = cross_at + pd.Timedelta(hours=7)
+                active = {
+                    "window_id": cross_id, "side": cross_side, "cross_direction": cross_side,
+                    "permitted_direction": cross_side, "cross_time": cross_id,
+                    "started_at": cross_id, "ended_at": None, "expires_at": expires.isoformat(),
+                    "cross_axis_position": axis_position, "status": "open",
+                    "close_reason": None,
+                }
+                state["active_market_window"] = active
+                history.append(dict(active))
+                pending.append({"type": "opened", "window": dict(active)})
+    active = state.get("active_market_window")
+    if active:
+        expiry = pd.Timestamp(active["expires_at"])
+        if now >= expiry:
+            active["ended_at"] = expiry.isoformat()
+            active["close_reason"] = "پایان اعتبار هفت‌ساعته"
+            active["status"] = "closed"
+            history.append(active)
+            pending.append({"type": "closed", "window": dict(active)})
+            state["active_market_window"] = None
+            active = None
+    cutoff = now - pd.Timedelta(hours=24)
+    history[:] = [
+        item for item in history
+        if pd.Timestamp(item.get("started_at") or item.get("cross_time")) >= cutoff
+    ]
+    if active:
+        # Keep the history copy synchronized with the currently-open state.
+        for item in history:
+            if item.get("window_id") == active.get("window_id"):
+                item.update(active)
+    age = None
+    remaining = 0.0
+    if active:
+        age = max(0.0, (now - pd.Timestamp(active["started_at"])).total_seconds() / 3600.0)
+        remaining = max(0.0, (pd.Timestamp(active["expires_at"]) - now).total_seconds() / 60.0)
+    latest = d.iloc[-1] if d is not None and not d.empty else {}
+    try:
+        slope = float(latest["lr_slope_pct"])
+        slope = slope if np.isfinite(slope) else None
+    except (KeyError, TypeError, ValueError):
+        slope = None
+    ratings = (technical_rating or {}).get("ratings", {}) or {}
+    return {
+        "open": bool(active), "side": active.get("side") if active else None,
+        "cross_time": active.get("cross_time") if active else None,
+        "started_at": active.get("started_at") if active else None,
+        "expires_at": active.get("expires_at") if active else None,
+        "remaining_minutes": remaining, "age_hours": age,
+        "cross_axis_position": active.get("cross_axis_position") if active else "نامشخص",
+        "reason": "پنجره هفت‌ساعته معتبر است" if active else "هیچ پنجره مجازی باز نیست",
+        "history_24h": [dict(x) for x in history],
+        "btc_lr_mid_slope_pct": slope,
+        "btc_technical_ratings_all": dict(ratings),
+    }
+
+
 def format_market_window_report(window):
     window = window if isinstance(window, dict) else {}
     if window.get("open") and window.get("side") == "BUY":
@@ -1660,17 +1757,59 @@ def format_market_window_report(window):
     elif window.get("open") and window.get("side") == "SELL":
         label = "🔴 پنجره نزولی باز است | فقط SELL مجاز"
     else:
-        label = "⚪ پنجره بازار بسته است"
-    return (
-        "📊 وضعیت پنجره بازار بیت‌کوین | 1h\n" + label + "\n"
-        + f"جهت مجاز: {window.get('side') or 'هیچ‌کدام'}\n"
-        + f"زمان تقاطع: {window.get('cross_time') or 'ناموجود'}\n"
-        + f"پایان اعتبار: {window.get('expires_at') or 'ناموجود'}\n"
-        + f"زمان باقی‌مانده: {float(window.get('remaining_minutes') or 0):.0f} دقیقه\n"
-        + f"موقعیت تقاطع: {window.get('cross_axis_position', 'نامشخص')}\n"
-        + f"موقعیت فعلی: {window.get('rsi_relation', 'نامشخص')}\n"
-        + f"علت: {window.get('reason', 'نامشخص')}"
+        label = "⚪ پنجره بازار بسته است | هیچ جهتی مجاز نیست"
+    ratings = window.get("btc_technical_ratings_all") or {}
+    rating_line = " | ".join(
+        f"{tf} {technical_rating_dot(ratings.get(tf))}"
+        for tf in ("5m", "15m", "30m", "1h", "4h", "1d")
     )
+    slope = window.get("btc_lr_mid_slope_pct")
+    slope_text = f"{float(slope):+.6f}%" if isinstance(slope, (int, float)) and np.isfinite(float(slope)) else "ناموجود"
+    lines = [
+        "📊 گزارش وضعیت پنجره‌های بازار بیت‌کوین | 1h",
+        label,
+        f"جهت مجاز فعلی: {window.get('side') or 'هیچ‌کدام'}",
+        f"شروع پنجره فعلی: {window.get('started_at') or 'ندارد'}",
+        f"پایان اعتبار پنجره فعلی: {window.get('expires_at') or 'ندارد'}",
+        f"شیب محور میانی LogReg بیت‌کوین: {slope_text}",
+        f"Technical Rating بیت‌کوین | 5m، 15m، 30m، 1h، 4h، 1d: {rating_line}",
+        "",
+        "📚 تمام پنجره‌های ۲۴ ساعت گذشته (زمان‌ها UTC):",
+    ]
+    history = window.get("history_24h") or []
+    if not history:
+        lines.append("در ۲۴ ساعت گذشته پنجره‌ای ثبت نشده است.")
+    for i, item in enumerate(history, 1):
+        status = "باز" if item.get("status") == "open" else "بسته"
+        lines.append(
+            f"{i}. {item.get('cross_direction', item.get('side', 'نامشخص'))} | "
+            f"جهت مجاز: {item.get('permitted_direction', 'هیچ‌کدام')} | {status}\n"
+            f"شروع: {item.get('started_at') or item.get('cross_time') or 'نامشخص'} | "
+            f"پایان: {item.get('ended_at') or ('هنوز باز' if status == 'باز' else 'نامشخص')} | "
+            f"علت پایان: {item.get('close_reason') or '—'}"
+        )
+    lines.append(f"علت وضعیت فعلی: {window.get('reason', 'نامشخص')}")
+    return "\n".join(lines)
+
+
+def format_market_window_transition(event, window):
+    item = event.get("window") or {}
+    opened = event.get("type") == "opened"
+    headline = "🟢 پنجره BUY باز شد" if opened and item.get("side") == "BUY" else (
+        "🔴 پنجره SELL باز شد" if opened else "⚪ پنجره بازار بسته شد"
+    )
+    reason = item.get("close_reason") or "تقاطع مجاز ثبت شد"
+    return (
+        f"{headline}\n"
+        f"جهت تقاطع: {item.get('cross_direction', item.get('side', 'نامشخص'))}\n"
+        f"جهت مجاز در این پنجره: {item.get('permitted_direction') or 'هیچ‌کدام'}\n"
+        f"شروع: {item.get('started_at') or item.get('cross_time') or 'نامشخص'}\n"
+        f"پایان: {item.get('ended_at') or item.get('expires_at') or 'هنوز باز'}\n"
+        f"علت: {reason}\n\n"
+        + format_market_window_report(window)
+    )
+
+
 
 
 def build_btc_signal_context(d, technical_rating=None):
@@ -2546,7 +2685,11 @@ async def main():
                 logging.warning('BTC 1h signal context unavailable: %s', exc)
                 btc_hourly = build_btc_signal_context(None, ratings.get('PF_XBTUSD', {}))
             state["filter_diagnostics"] = {}
-            market_window = (btc_hourly or {}).get("market_window", {})
+            market_window = update_market_window_history(
+                state, btc_data, ratings.get("PF_XBTUSD", {})
+            )
+            if btc_hourly is not None:
+                btc_hourly["market_window"] = market_window
             hourly = await asyncio.gather(*(
                 scan_hourly_symbol(session, sem, s, state, market_prices, ratings, market_window) for s in symbols
             ))
@@ -2626,6 +2769,21 @@ async def main():
                         logging.warning("Signal state publish failed: %s", exc)
                     # Images are sent only when the user presses that asset's Telegram button.
             save_state(state)
+            # Window lifecycle notices are sent only after the new state is calculated,
+            # so the attached final menu button always reflects the updated market color.
+            pending_events = list(state.get("pending_market_window_events", []))
+            for market_event in pending_events:
+                notice = format_market_window_transition(market_event, market_window)
+                delivered = await telegram(
+                    session, notice,
+                    report_menu_keyboard(
+                        [x.get("symbol") for x in candidates if x.get("symbol")],
+                        market_window,
+                    ),
+                )
+                if delivered:
+                    state["pending_market_window_events"].remove(market_event)
+                    save_state(state)
             state_clock = time.monotonic()
             if state_clock - last_state_publish >= 300:
                 try:
