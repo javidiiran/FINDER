@@ -1821,8 +1821,8 @@ def format_market_window_transition(event, window):
         f"{headline}\n"
         f"جهت تقاطع: {item.get('cross_direction', item.get('side', 'نامشخص'))}\n"
         f"جهت مجاز در این پنجره: {item.get('permitted_direction') or 'هیچ‌کدام'}\n"
-        f"شروع: {item.get('started_at') or item.get('cross_time') or 'نامشخص'}\n"
-        f"پایان: {item.get('ended_at') or item.get('expires_at') or 'هنوز باز'}\n"
+        f"شروع: {market_window_time(item.get('started_at') or item.get('cross_time'))}\n"
+        f"پایان: {market_window_time(item.get('ended_at') or item.get('expires_at')) if (item.get('ended_at') or item.get('expires_at')) else 'هنوز باز'}\n"
         f"علت: {reason}\n\n"
         + format_market_window_report(window)
     )
