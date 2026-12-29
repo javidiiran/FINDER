@@ -2729,6 +2729,33 @@ async def main():
                         last_top10_publish = time.monotonic()
                 except Exception as exc:
                     logging.warning("Top-10 snapshot publish failed: %s", exc)
+            # Window lifecycle notices are sent only after the new state is calculated,
+            # so the attached final menu button always reflects the updated market color.
+            pending_events = list(state.get("pending_market_window_events", []))
+            for market_event in pending_events:
+                notice = format_market_window_transition(market_event, market_window)
+                delivered = await telegram(
+                    session, notice,
+                    report_menu_keyboard(
+                        [x.get("symbol") for x in candidates if x.get("symbol")],
+                        market_window,
+                    ),
+                )
+                if delivered:
+                    state["pending_market_window_events"].remove(market_event)
+                    save_state(state)
+            if pending_events:
+                try:
+                    published_state = await publish_repo_json(
+                        session, "state.json", state,
+                        "Persist BTC market window open and close history",
+                    )
+                    if published_state is not None:
+                        state = published_state
+                        save_state(state)
+                        last_state_publish = time.monotonic()
+                except Exception as exc:
+                    logging.warning("Market-window lifecycle state publish failed: %s", exc)
             # The latest top-10 snapshot is stored silently; the user requests its report from the Telegram button.
             signal_pool = list(candidates)
             signal_symbols = {item.get("symbol") for item in signal_pool}
@@ -2776,33 +2803,6 @@ async def main():
                         logging.warning("Signal state publish failed: %s", exc)
                     # Images are sent only when the user presses that asset's Telegram button.
             save_state(state)
-            # Window lifecycle notices are sent only after the new state is calculated,
-            # so the attached final menu button always reflects the updated market color.
-            pending_events = list(state.get("pending_market_window_events", []))
-            for market_event in pending_events:
-                notice = format_market_window_transition(market_event, market_window)
-                delivered = await telegram(
-                    session, notice,
-                    report_menu_keyboard(
-                        [x.get("symbol") for x in candidates if x.get("symbol")],
-                        market_window,
-                    ),
-                )
-                if delivered:
-                    state["pending_market_window_events"].remove(market_event)
-                    save_state(state)
-            if pending_events:
-                try:
-                    published_state = await publish_repo_json(
-                        session, "state.json", state,
-                        "Persist BTC market window open and close history",
-                    )
-                    if published_state is not None:
-                        state = published_state
-                        save_state(state)
-                        last_state_publish = time.monotonic()
-                except Exception as exc:
-                    logging.warning("Market-window lifecycle state publish failed: %s", exc)
             state_clock = time.monotonic()
             if state_clock - last_state_publish >= 300:
                 try:
