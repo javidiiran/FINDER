@@ -1667,7 +1667,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
         d = pd.DataFrame({
             "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
             "close": [101.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.1] * 48 + [0.2, 0.3],
+            "macd_hist": [0.1 + i * 0.001 for i in range(48)] + [0.2, 0.3],
         }, index=index)
         with patch("scanner.indicators", return_value=d):
             result = trigger_15m(
