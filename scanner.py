@@ -1269,7 +1269,8 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
 
     def same_setup(left, right):
         return (
-            left.get("symbol") == right.get("symbol")
+            isinstance(left, dict) and isinstance(right, dict)
+            and left.get("symbol") == right.get("symbol")
             and left.get("side") == right.get("side")
             and left.get("setup_time") == right.get("setup_time")
         )
@@ -1287,12 +1288,23 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
         except (TypeError, ValueError, OverflowError):
             return None
 
+    def first_valid_timestamp(*values):
+        for value in values:
+            parsed = timestamp(value)
+            if parsed is not None:
+                return parsed
+        return None
+
     def attach_lifecycle(item, previous=None):
         previous = previous if isinstance(previous, dict) else {}
-        first_top10 = timestamp(previous.get("last_top10_at") or item.get("last_top10_at"))
+        first_top10 = first_valid_timestamp(
+            previous.get("last_top10_at"), item.get("last_top10_at")
+        )
         if first_top10 is None:
             first_top10 = now_value
-        reentry_at = timestamp(previous.get("reentry_at") or item.get("reentry_at"))
+        reentry_at = first_valid_timestamp(
+            previous.get("reentry_at"), item.get("reentry_at")
+        )
         if reentry_at is not None and (now_value - reentry_at).total_seconds() >= 3 * 3600:
             reentry_at = None
         initial_active = (now_value - first_top10).total_seconds() < 3 * 3600
@@ -1307,7 +1319,9 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
             "stage2_last_in_zone": previous.get(
                 "stage2_last_in_zone", item.get("stage2_last_in_zone", item.get("in_zone"))
             ),
-            "stage2_return_seen": bool(previous.get("stage2_return_seen", item.get("stage2_return_seen", False))),
+            "stage2_return_seen": bool(previous.get(
+                "stage2_return_seen", item.get("stage2_return_seen", False)
+            )),
             "lifecycle_phase": phase,
             "signal_window_active": initial_active or stage2_active,
             "signal_window_start_at": (
@@ -1335,6 +1349,8 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
     reserve_by_symbol = {}
     active_setups = state.get("active_setups", {})
     for previous in list(previous_main) + list(previous_reserve):
+        if not isinstance(previous, dict):
+            continue
         symbol = previous.get("symbol")
         if not symbol or symbol in current_by_symbol:
             continue
@@ -1348,7 +1364,9 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
                 latest = {**previous, **active, "symbol": symbol}
         if not latest or not same_setup(previous, latest):
             continue
-        first_top10 = timestamp(previous.get("last_top10_at"))
+        first_top10 = first_valid_timestamp(
+            previous.get("last_top10_at"), latest.get("last_top10_at")
+        )
         if first_top10 is None:
             continue
         reserve_item = attach_lifecycle(
@@ -1381,7 +1399,6 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
     state["top10_members"] = next_members
     state["top10_reserve"] = reserve
     return reserve
-
 
 
 def rank_candidates(items, limit=TOP_N):
