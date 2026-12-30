@@ -1018,30 +1018,39 @@ async def refresh_candidate_triggers(session, sem, candidates):
 
 
 def summarize_trigger_filter_diagnostics(candidates):
-    """Count trigger stages; EMA alignment fields are informational, not blockers."""
-    summary = {}
+    """Count sequential trigger stages; EMA alignment is diagnostic, not a gate."""
+    result = {}
     for side in ("BUY", "SELL"):
         rows = [x for x in (candidates or []) if isinstance(x, dict) and x.get("side") == side]
-        fifteen = [x for x in rows if x.get("trigger_15m_data_ok")]
-        fifteen_hist = [x for x in fifteen if x.get("trigger_15m_histogram_pass")]
-        five_reached = [x for x in rows if x.get("trigger_5m_evaluated", x.get("trigger_15m_pass", bool(x.get("trigger_15m_data_ok") and x.get("trigger_15m_histogram_pass"))))]
-        five_data = [x for x in five_reached if x.get("trigger_5m_data_ok")]
-        five_hist = [x for x in five_data if x.get("trigger_5m_histogram_pass")]
-        fifteen_ema = [x for x in fifteen_hist if x.get("trigger_15m_ema20_pass")]
-        five_ema = [x for x in five_hist if x.get("trigger_5m_ema9_21_pass")]
-        summary[side] = {
-            "basket_input": len(rows),
-            "15m_data_pass": len(fifteen), "15m_data_fail": len(rows) - len(fifteen),
-            "15m_histogram_pass": len(fifteen_hist), "15m_histogram_fail": len(fifteen) - len(fifteen_hist),
-            "15m_ema20_pass": len(fifteen_ema), "15m_ema20_fail": len(fifteen_hist) - len(fifteen_ema),
-            "15m_final_pass": sum(bool(x.get("trigger_15m_pass")) for x in rows),
-            "5m_input": len(five_reached), "5m_not_reached": len(rows) - len(five_reached),
-            "5m_data_pass": len(five_data), "5m_data_fail": len(five_reached) - len(five_data),
-            "5m_histogram_pass": len(five_hist), "5m_histogram_fail": len(five_data) - len(five_hist),
-            "5m_ema9_21_pass": len(five_ema), "5m_ema9_21_fail": len(five_hist) - len(five_ema),
-            "5m_final_pass": sum(bool(x.get("trigger_5m_pass")) for x in rows),
+        passed15 = [x for x in rows if x.get("trigger_15m_data_ok")]
+        hist15 = [x for x in passed15 if x.get("trigger_15m_histogram_pass")]
+        passed15_final = [x for x in rows if x.get(
+            "trigger_15m_pass",
+            bool(x.get("trigger_15m_data_ok") and x.get("trigger_15m_histogram_pass"))
+        )]
+        passed5_data = [x for x in passed15_final if x.get("trigger_5m_data_ok")]
+        hist5 = [x for x in passed5_data if x.get("trigger_5m_histogram_pass")]
+        ema15 = [x for x in hist15 if x.get("trigger_15m_ema20_pass")]
+        ema5 = [x for x in hist5 if x.get("trigger_5m_ema9_21_pass")]
+        result[side] = {
+            "basket_in": len(rows),
+            "15m_data_ok": len(passed15),
+            "15m_data_unknown": len(rows) - len(passed15),
+            "15m_histogram_pass": len(hist15),
+            "15m_histogram_reject": len(passed15) - len(hist15),
+            "15m_ema20_pass": len(ema15),
+            "15m_ema20_reject": len(hist15) - len(ema15),
+            "15m_pass": len(passed15_final),
+            "5m_input": len(passed15_final),
+            "5m_data_ok": len(passed5_data),
+            "5m_data_unknown": len(passed15_final) - len(passed5_data),
+            "5m_histogram_pass": len(hist5),
+            "5m_histogram_reject": len(passed5_data) - len(hist5),
+            "5m_ema9_21_pass": len(ema5),
+            "5m_ema9_21_reject": len(hist5) - len(ema5),
+            "5m_pass": len(hist5),
         }
-    return summary
+    return result
 
 
 
