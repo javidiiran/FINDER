@@ -1160,11 +1160,13 @@ def rsi_position_description(item):
 
 
 def update_top10_reserve(state, ranked_all, current_top10, now=None):
-    """Track up to ten recently displaced Top-10 setups without relaxing eligibility."""
+    """Keep displaced former Top-10 setups for at most 3h from their first Top-10 entry."""
     now_value = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
     if now_value.tzinfo is None:
         now_value = now_value.tz_localize("UTC")
-    now_text = now_value.tz_convert("UTC").isoformat()
+    now_value = now_value.tz_convert("UTC")
+    now_text = now_value.isoformat()
+    reserve_deadline = pd.Timedelta(hours=3)
 
     def same_setup(left, right):
         return (
@@ -1172,6 +1174,15 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
             and left.get("side") == right.get("side")
             and left.get("setup_time") == right.get("setup_time")
         )
+
+    def timestamp(value):
+        try:
+            parsed = pd.Timestamp(value)
+            if parsed.tzinfo is None:
+                parsed = parsed.tz_localize("UTC")
+            return parsed.tz_convert("UTC")
+        except (TypeError, ValueError, OverflowError):
+            return None
 
     ranked_by_symbol = {
         item.get("symbol"): item for item in ranked_all
@@ -1183,59 +1194,47 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
     }
     previous_main = state.get("top10_members", [])
     previous_reserve = state.get("top10_reserve", [])
-    reserve_by_symbol = {}
-
-    # Retain reserve members only while their exact setup remains eligible.
-    for previous in previous_reserve:
-        symbol = previous.get("symbol")
-        latest = ranked_by_symbol.get(symbol)
-        if latest and same_setup(previous, latest) and symbol not in current_by_symbol:
-            reserve_by_symbol[symbol] = {
-                **latest,
-                "last_top10_at": previous.get("last_top10_at"),
-                "displaced_at": previous.get("displaced_at") or now_text,
-            }
-
-    # A former Top-10 member enters reserve only when still eligible but displaced.
-    for previous in previous_main:
-        symbol = previous.get("symbol")
-        latest = ranked_by_symbol.get(symbol)
-        if (symbol and symbol not in current_by_symbol and latest
-                and same_setup(previous, latest) and symbol not in reserve_by_symbol):
-            reserve_by_symbol[symbol] = {
-                **latest,
-                "last_top10_at": previous.get("last_top10_at") or now_text,
-                "displaced_at": now_text,
-            }
-
-    reserve = sorted(
-        reserve_by_symbol.values(),
-        key=lambda item: (
-            item.get("displaced_at") or "",
-            item.get("last_top10_at") or "",
-        ),
-        reverse=True,
-    )[:TOP_N]
-
-    next_members = []
     previous_by_symbol = {
-        item.get("symbol"): item for item in previous_main
+        item.get("symbol"): item for item in list(previous_main) + list(previous_reserve)
         if isinstance(item, dict) and item.get("symbol")
     }
+
+    reserve_by_symbol = {}
+    for previous in list(previous_main) + list(previous_reserve):
+        symbol = previous.get("symbol")
+        latest = ranked_by_symbol.get(symbol)
+        if not symbol or symbol in current_by_symbol or not latest:
+            continue
+        if not same_setup(previous, latest):
+            continue
+        first_top10 = timestamp(previous.get("last_top10_at"))
+        if first_top10 is None:
+            continue
+        age = now_value - first_top10
+        if age < pd.Timedelta(0) or age >= reserve_deadline:
+            continue
+        reserve_by_symbol[symbol] = {
+            **latest,
+            "last_top10_at": first_top10.isoformat(),
+            "displaced_at": previous.get("displaced_at") or now_text,
+            "reserve_expires_at": (first_top10 + reserve_deadline).isoformat(),
+        }
+
+    next_members = []
     for item in current_top10:
         symbol = item.get("symbol")
         previous = previous_by_symbol.get(symbol, {})
-        last_top10_at = (
-            previous.get("last_top10_at")
-            if same_setup(previous, item) else now_text
-        )
+        first_top10 = timestamp(previous.get("last_top10_at")) if same_setup(previous, item) else None
+        if first_top10 is None:
+            first_top10 = now_value
         next_members.append({
             "symbol": symbol,
             "side": item.get("side"),
             "setup_time": item.get("setup_time"),
-            "last_top10_at": last_top10_at or now_text,
+            "last_top10_at": first_top10.isoformat(),
         })
 
+    reserve = sorted(reserve_by_symbol.values(), key=lambda item: item.get("last_top10_at") or "")
     state["top10_members"] = next_members
     state["top10_reserve"] = reserve
     return reserve
@@ -1601,21 +1600,26 @@ def technical_rating_dot(value):
     return {"BULLISH": "🟢", "BEARISH": "🔴", "NEUTRAL": "🟡"}.get(value, "⚪")
 
 
-def format_basket_report(snapshot):
-    """Display the exact signal basket: current Top-10 and displaced reserve setups."""
+def format_basket_report(snapshot, now=None):
+    """Display Top-10 and every still-valid displaced member of its 3h reserve."""
     main = [
         item for item in snapshot.get("candidates", [])
         if isinstance(item, dict) and candidate_report_eligible(item)
     ][:TOP_N]
+    main_symbols = {x.get("symbol") for x in main}
     reserve = [
         item for item in snapshot.get("reserve_candidates", [])
         if isinstance(item, dict) and candidate_report_eligible(item)
-        and item.get("symbol") not in {x.get("symbol") for x in main}
-    ][:TOP_N]
+        and item.get("symbol") not in main_symbols
+    ]
+    current = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
+    if current.tzinfo is None:
+        current = current.tz_localize("UTC")
+    current = current.tz_convert("UTC")
     lines = [
         f"🧺 ارزهای سبد | آخرین به‌روزرسانی: {snapshot.get('updated_at_tehran', 'نامشخص')} تهران",
-        f"ده ارز برتر: {len(main)} | ارزهای رزرو: {len(reserve)} | مجموع سبد سیگنال‌یابی: {len(main) + len(reserve)}",
-        "فقط همین دو گروه برای تریگرهای ۱۵ و ۵ دقیقه و بررسی ورود استفاده می‌شوند.",
+        f"تاپ‌تن: {len(main)} | رزرو معتبر: {len(reserve)} | مجموع: {len(main) + len(reserve)}",
+        "رزرو فقط شامل اعضای قبلی تاپ‌تن است که هنوز شروط اولیه را دارند و از زمان اولین ورودشان کمتر از ۳ ساعت گذشته است.",
         "",
         "🏆 ده ارز برتر",
     ]
@@ -1628,13 +1632,19 @@ def format_basket_report(snapshot):
     lines.extend(["", "🛟 ارزهای رزرو"])
     for n, item in enumerate(reserve, 1):
         side = "🟢 BUY" if item.get("side") == "BUY" else "🔴 SELL"
+        expiry = pd.to_datetime(item.get("reserve_expires_at"), utc=True, errors="coerce")
+        remaining = "نامشخص"
+        if pd.notna(expiry):
+            seconds = max(0, int((expiry - current).total_seconds()))
+            remaining = f"{seconds // 3600}ساعت و {(seconds % 3600) // 60}دقیقه"
         lines.append(
-            f"{n}. {side} {item.get('symbol')} | 15m {trigger_mark(item.get('trigger_15m_pass', bool(item.get('trigger_15m'))))} "
+            f"{n}. {side} {item.get('symbol')} | مهلت باقی‌مانده: {remaining} | "
+            f"15m {trigger_mark(item.get('trigger_15m_pass', bool(item.get('trigger_15m'))))} "
             f"| 5m {trigger_mark(item.get('trigger_5m_pass', bool(item.get('trigger_5m'))))}"
         )
     if not main and not reserve:
         lines.append("سبد در آخرین چرخه خالی است؛ هیچ ارزی برای تریگرگیری انتخاب نشده است.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def format_candidate_report(snapshot, now=None):
