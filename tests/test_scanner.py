@@ -767,54 +767,35 @@ class CrossTests(unittest.TestCase):
         invalid_sell.loc[index[11], "open"] = 13.0
         self.assertIsNone(build_price_zone(invalid_sell, "SELL"))
 
-    def test_15m_buy_uses_positive_slope_between_latest_histogram_tips(self):
+    def test_15m_buy_requires_a_valley_and_final_rising_leg(self):
         from unittest.mock import patch
         from scanner import trigger_15m
-        index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
-        d = pd.DataFrame({
-            "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.5, 0.2],
-            "close": [102.0] * 50, "ema20": [100.0] * 50,
-        }, index=index)
-        with patch("scanner.indicators", return_value=d):
-            result = trigger_15m(
-                pd.DataFrame({"close": [102.0] * 50}), "BUY",
-                rsi_cross_time=index[-2].isoformat(),
-            )
+        index = pd.date_range("2026-01-01", periods=6, freq="15min", tz="UTC")
+        frame = pd.DataFrame({"close": [100.0] * 6}, index=index)
+        histogram = pd.DataFrame({"macd_hist": [0.8, 0.4, 0.1, 0.3, 0.6, 0.9]}, index=index)
+        with patch("scanner.macd_histogram_only", side_effect=lambda closed: histogram.loc[closed.index]):
+            result = trigger_15m(frame, "BUY", now=index[-1] + pd.Timedelta(minutes=15))
         self.assertEqual(result, index[-1].isoformat())
 
-    def test_15m_sell_uses_negative_slope_between_latest_histogram_tips(self):
+    def test_15m_sell_requires_a_peak_and_final_falling_leg(self):
         from unittest.mock import patch
         from scanner import trigger_15m
-        index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
-        d = pd.DataFrame({
-            "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [-0.1] * 46 + [-0.4, -0.1, -0.5, -0.2],
-            "close": [98.0] * 50, "ema20": [100.0] * 50,
-        }, index=index)
-        with patch("scanner.indicators", return_value=d):
-            result = trigger_15m(
-                pd.DataFrame({"close": [98.0] * 50}), "SELL",
-                rsi_cross_time=index[-2].isoformat(),
-            )
+        index = pd.date_range("2026-01-01", periods=6, freq="15min", tz="UTC")
+        frame = pd.DataFrame({"close": [100.0] * 6}, index=index)
+        histogram = pd.DataFrame({"macd_hist": [0.1, 0.4, 0.8, 0.6, 0.3, 0.1]}, index=index)
+        with patch("scanner.macd_histogram_only", side_effect=lambda closed: histogram.loc[closed.index]):
+            result = trigger_15m(frame, "SELL", now=index[-1] + pd.Timedelta(minutes=15))
         self.assertEqual(result, index[-1].isoformat())
 
-    def test_15m_trigger_can_use_four_closed_bars_formed_before_hourly_rsi_cross(self):
+    def test_15m_trigger_does_not_depend_on_rsi_cross_timestamp(self):
         from unittest.mock import patch
         from scanner import trigger_15m
-        index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
-        d = pd.DataFrame({
-            "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [1.0] * 46 + [0.4, 0.1, 0.5, 0.2],
-            "close": [102.0] * 50, "ema20": [100.0] * 50,
-        }, index=index)
-        with patch("scanner.indicators", return_value=d):
-            result = trigger_15m(
-                pd.DataFrame({"close": [102.0] * 50}), "BUY",
-                # Authorization happens after the latest 15m bar, but the
-                # already-formed four-bar pattern remains eligible for scanning.
-                rsi_cross_time=(index[-1] + pd.Timedelta(minutes=15)).isoformat(),
-            )
+        index = pd.date_range("2026-01-01", periods=6, freq="15min", tz="UTC")
+        frame = pd.DataFrame({"close": [100.0] * 6}, index=index)
+        histogram = pd.DataFrame({"macd_hist": [0.3, 0.1, -0.2, -0.1, 0.2, 0.4]}, index=index)
+        with patch("scanner.macd_histogram_only", side_effect=lambda closed: histogram.loc[closed.index]):
+            result = trigger_15m(frame, "BUY", now=index[-1] + pd.Timedelta(minutes=15),
+                                 rsi_cross_time="2026-01-01T00:00:00+00:00")
         self.assertEqual(result, index[-1].isoformat())
 
     def test_flat_market_rsi_is_neutral(self):
