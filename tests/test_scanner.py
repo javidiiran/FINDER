@@ -2569,3 +2569,24 @@ class MarketWindowReportScheduleTests(unittest.TestCase):
             }],
         })
         self.assertIn("پایان: 2026-12-29 20:30:00 تهران", report)
+
+class FiveMinuteNoFixedHistoryMinimumTests(unittest.TestCase):
+    def test_5m_trigger_has_no_fixed_30_candle_minimum(self):
+        from unittest.mock import patch
+        from scanner import trigger_5m
+
+        index = pd.date_range("2026-12-30T10:00:00Z", periods=2, freq="5min")
+        raw = pd.DataFrame({"close": [100.0, 101.0]}, index=index)
+        calculated = pd.DataFrame({
+            "ema9": [100.0, 101.0],
+            "ema21": [99.0, 100.0],
+            "macd_hist": [0.1, 0.2],
+        }, index=index)
+
+        with patch("scanner.indicators", return_value=calculated):
+            result = trigger_5m(
+                raw, "BUY", now=pd.Timestamp("2026-12-30T10:16:00Z")
+            )
+
+        self.assertEqual(result, index[-1].isoformat())
+
