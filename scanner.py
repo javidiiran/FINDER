@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from charts import render_chart
 from smc_breakout import candles_from_rows, build_all_smc_boxes, ob_price_bounds
-from technical_ratings import fetch_technical_ratings, calculate_local_technical_rating
+from technical_ratings import fetch_local_technical_ratings, calculate_local_technical_rating
 from fatigue_guard import evaluate_hourly_fatigue
 
 import aiohttp
@@ -2665,7 +2665,7 @@ async def refresh_missing_technical_ratings(session, sem, items):
             "ok" if available == len(timeframes) else "partial" if available else "unavailable"
         )
         if fallback_used:
-            item["technical_rating_source"] = "TradingView Recommend.All + Kraken OHLC local fallback"
+            item["technical_rating_source"] = "Kraken OHLCV local 26-vote"
             item["technical_rating_fallback_timeframes"] = fallback_used
 
     await asyncio.gather(*(refresh(item) for item in items if isinstance(item, dict)))
@@ -2956,7 +2956,7 @@ async def main():
             market_prices = await current_market_prices(session)
             logging.info("Received live prices for %d/%d PF contracts", len(market_prices), len(symbols))
             rating_symbols = list(dict.fromkeys([*symbols, "PF_XBTUSD"]))
-            ratings = await fetch_technical_ratings(session, rating_symbols)
+            ratings = await fetch_local_technical_ratings(session, rating_symbols, candles, closed_candles, sem, timeframes=("1h",))
             btc_rating = ratings.get("PF_XBTUSD", {})
             btc_rating_item = {
                 "symbol": "PF_XBTUSD",
