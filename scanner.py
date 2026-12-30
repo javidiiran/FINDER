@@ -2190,7 +2190,7 @@ async def send_btc_status(session, state=None):
         if btc_closed is not None and len(btc_closed) >= LOOKBACK else None
     )
     try:
-        btc_ratings = await fetch_technical_ratings(session, ["PF_XBTUSD"])
+        btc_ratings = await fetch_local_technical_ratings(session, ["PF_XBTUSD"], candles, closed_candles, asyncio.Semaphore(6))
     except Exception as exc:
         logging.warning("BTC Technical Rating unavailable for manual status: %s", exc)
         btc_ratings = {}
