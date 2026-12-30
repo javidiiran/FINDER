@@ -21,7 +21,7 @@ class Trigger15mHistoryTests(unittest.TestCase):
         calculated = pd.DataFrame({
             "close": [11.0] * 39,
             "ema20": [10.0] * 39,
-            "macd_hist": [3.0] * 36 + [1.0, 2.0, 3.0],
+            "macd_hist": [3.0] * 35 + [3.0, 1.0, 4.0, 2.0],
         }, index=index)
 
         with patch("scanner.indicators", return_value=calculated):
@@ -770,7 +770,7 @@ class CrossTests(unittest.TestCase):
         index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
         d = pd.DataFrame({
             "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.2, 0.3],
+            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.5, 0.2],
             "close": [102.0] * 50, "ema20": [100.0] * 50,
         }, index=index)
         with patch("scanner.indicators", return_value=d):
@@ -786,7 +786,7 @@ class CrossTests(unittest.TestCase):
         index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
         d = pd.DataFrame({
             "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [-0.1] * 46 + [-0.4, -0.1, -0.2, -0.3],
+            "macd_hist": [-0.1] * 46 + [-0.4, -0.1, -0.5, -0.2],
             "close": [98.0] * 50, "ema20": [100.0] * 50,
         }, index=index)
         with patch("scanner.indicators", return_value=d):
@@ -802,7 +802,7 @@ class CrossTests(unittest.TestCase):
         index = pd.date_range("2026-01-01", periods=50, freq="15min", tz="UTC")
         d = pd.DataFrame({
             "macd": [2.0] * 50, "macd_sig": [1.0] * 50,
-            "macd_hist": [1.0] * 46 + [0.4, 0.1, 0.2, 0.5],
+            "macd_hist": [1.0] * 46 + [0.4, 0.1, 0.5, 0.2],
             "close": [102.0] * 50, "ema20": [100.0] * 50,
         }, index=index)
         with patch("scanner.indicators", return_value=d):
@@ -1698,7 +1698,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
         d = pd.DataFrame({
             "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
             "close": [101.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.2, 0.3],
+            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.5, 0.2],
         }, index=index)
         with patch("scanner.indicators", return_value=d):
             result = trigger_15m(
@@ -1714,7 +1714,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
         d = pd.DataFrame({
             "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
             "close": [99.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [-0.1] * 46 + [-0.4, -0.1, -0.2, -0.3],
+            "macd_hist": [-0.1] * 46 + [-0.4, -0.1, -0.5, -0.2],
         }, index=index)
         with patch("scanner.indicators", return_value=d):
             result = trigger_15m(
@@ -1746,7 +1746,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
         d = pd.DataFrame({
             "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
             "close": [101.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.2, 0.3],
+            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.5, 0.2],
         }, index=index)
         with patch("scanner.indicators", return_value=d):
             self.assertIsNotNone(trigger_15m(d.iloc[:39], "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
@@ -2597,4 +2597,47 @@ class FiveMinuteHistoryMinimumTests(unittest.TestCase):
             )
 
         self.assertEqual(result, index[-1].isoformat())
+
+
+
+class MacdHistogramTurningPointTriggerTests(unittest.TestCase):
+    def _run_trigger(self, side, histogram, close):
+        from unittest.mock import patch
+        from scanner import trigger_15m
+        index = pd.date_range("2026-01-01T00:00:00Z", periods=4, freq="15min")
+        calculated = pd.DataFrame({
+            "close": [close] * 4,
+            "ema20": [100.0] * 4,
+            "macd_hist": histogram,
+        }, index=index)
+        raw = pd.DataFrame({"close": [close] * 4}, index=index)
+        with patch("scanner.indicators", return_value=calculated):
+            return trigger_15m(
+                raw, side, now=pd.Timestamp("2026-01-02T00:00:00Z"),
+                rsi_cross_time=index[0].isoformat(),
+            )
+
+    def test_buy_above_zero_valley_then_peak_has_upward_tip_slope(self):
+        result = self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 101.0)
+        self.assertIsNotNone(result)
+
+    def test_sell_below_zero_valley_then_peak_has_downward_tip_slope(self):
+        result = self._run_trigger("SELL", [-0.4, -0.1, -0.5, -0.2], 99.0)
+        self.assertIsNotNone(result)
+
+    def test_buy_below_zero_deep_peak_then_shallow_valley_has_upward_slope(self):
+        result = self._run_trigger("BUY", [-0.1, -0.4, -0.2, -0.5], 101.0)
+        self.assertIsNotNone(result)
+
+    def test_sell_above_zero_peak_then_valley_has_downward_slope(self):
+        result = self._run_trigger("SELL", [0.1, 0.4, 0.2, 0.5], 99.0)
+        self.assertIsNotNone(result)
+
+    def test_trigger_requires_two_turning_points_inside_last_four_bars(self):
+        result = self._run_trigger("BUY", [0.4, 0.1, 0.2, 0.3], 101.0)
+        self.assertIsNone(result)
+
+    def test_trigger_still_requires_ema20_alignment(self):
+        result = self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 99.0)
+        self.assertIsNone(result)
 
