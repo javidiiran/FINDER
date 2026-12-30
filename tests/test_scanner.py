@@ -2185,7 +2185,7 @@ class TopTenReserveTests(unittest.TestCase):
             ranked.append(self._candidate(symbol, i + 11))
         state = {"top10_members": previous}
         reserve = update_top10_reserve(
-            state, ranked, [ranked[0]], now="2026-12-30T11:00:00Z"
+            state, ranked, [ranked[0]], now="2026-12-30T14:00:00Z"
         )
         self.assertEqual(len(reserve), 12)
         self.assertEqual(
@@ -2201,7 +2201,7 @@ class TopTenReserveTests(unittest.TestCase):
         state = {"top10_members": [old]}
         reserve = update_top10_reserve(
             state, [old, self._candidate("PF_MAIN", 1)],
-            [self._candidate("PF_MAIN", 1)], now="2026-12-30T12:00:00Z"
+            [self._candidate("PF_MAIN", 1)], now="2026-12-30T13:30:00Z"
         )
         self.assertEqual([x["symbol"] for x in reserve], ["PF_OLD"])
 
@@ -2209,10 +2209,10 @@ class TopTenReserveTests(unittest.TestCase):
         from scanner import update_top10_reserve
         old = self._candidate("PF_OLD", 11)
         old["last_top10_at"] = "2026-12-30T09:00:00+00:00"
-        state = {"top10_members": [old]}
+        state = {"top10_members": [], "top10_reserve": [old]}
         reserve = update_top10_reserve(
             state, [old, self._candidate("PF_MAIN", 1)],
-            [self._candidate("PF_MAIN", 1)], now="2026-12-30T11:59:00Z"
+            [self._candidate("PF_MAIN", 1)], now="2026-12-30T14:00:00Z"
         )
         self.assertEqual([x["symbol"] for x in reserve], ["PF_OLD"])
         self.assertEqual(
