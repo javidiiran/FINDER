@@ -96,6 +96,85 @@ async def _request(session, tickers: list[str]) -> Any:
     return best_rows
 
 
+
+
+def calculate_local_technical_rating(frame: Any) -> str | None:
+    """Deterministic OHLC fallback approximating a multi-indicator technical rating."""
+    try:
+        if frame is None:
+            return None
+        if hasattr(frame, "columns"):
+            close = [float(x) for x in frame["close"].tolist()]
+            high = [float(x) for x in frame["high"].tolist()]
+            low = [float(x) for x in frame["low"].tolist()]
+        else:
+            rows = list(frame)
+            close = [float(x["close"]) for x in rows]
+            high = [float(x["high"]) for x in rows]
+            low = [float(x["low"]) for x in rows]
+        if len(close) < 35 or len(high) != len(close) or len(low) != len(close):
+            return None
+        if not all(math.isfinite(x) for x in close + high + low):
+            return None
+        votes: list[float] = []
+
+        def ema(values: list[float], period: int) -> list[float]:
+            alpha = 2.0 / (period + 1.0)
+            out = [values[0]]
+            for value in values[1:]:
+                out.append(alpha * value + (1.0 - alpha) * out[-1])
+            return out
+
+        latest = close[-1]
+        for period in (10, 20, 30, 50, 100, 200):
+            if len(close) >= period:
+                averages = (sum(close[-period:]) / period, ema(close, period)[-1])
+                for average in averages:
+                    votes.append(1.0 if latest > average else -1.0 if latest < average else 0.0)
+
+        changes = [close[i] - close[i - 1] for i in range(len(close) - 14, len(close))]
+        gains = sum(max(x, 0.0) for x in changes) / 14.0
+        losses = sum(max(-x, 0.0) for x in changes) / 14.0
+        rsi = 50.0 if gains + losses == 0 else 100.0 if losses == 0 else 100.0 - 100.0 / (1.0 + gains / losses)
+        votes.append(1.0 if rsi > 50.5 else -1.0 if rsi < 49.5 else 0.0)
+
+        fast, slow = ema(close, 12), ema(close, 26)
+        macd = [a - b for a, b in zip(fast, slow)]
+        macd_signal = ema(macd, 9)[-1]
+        votes.append(1.0 if macd[-1] > macd_signal else -1.0 if macd[-1] < macd_signal else 0.0)
+
+        highest, lowest = max(high[-14:]), min(low[-14:])
+        stoch = 50.0 if highest == lowest else 100.0 * (latest - lowest) / (highest - lowest)
+        prior_stoch = []
+        for end in range(max(13, len(close) - 3), len(close)):
+            h, l = max(high[end - 13:end + 1]), min(low[end - 13:end + 1])
+            prior_stoch.append(50.0 if h == l else 100.0 * (close[end] - l) / (h - l))
+        stoch_signal = sum(prior_stoch) / len(prior_stoch) if prior_stoch else stoch
+        votes.append(1.0 if stoch < 20 and stoch > stoch_signal else -1.0 if stoch > 80 and stoch < stoch_signal else 0.0)
+
+        typical = [(high[i] + low[i] + close[i]) / 3.0 for i in range(len(close))]
+        recent = typical[-20:]
+        mean = sum(recent) / 20.0
+        deviation = sum(abs(x - mean) for x in recent) / 20.0
+        cci = 0.0 if deviation == 0 else (typical[-1] - mean) / (0.015 * deviation)
+        votes.append(1.0 if cci > 100 else -1.0 if cci < -100 else 0.0)
+        momentum = latest - close[-11]
+        votes.append(1.0 if momentum > 0 else -1.0 if momentum < 0 else 0.0)
+
+        median = [(high[i] + low[i]) / 2.0 for i in range(len(close))]
+        ao = sum(median[-5:]) / 5.0 - sum(median[-34:]) / 34.0
+        votes.append(1.0 if ao > 0 else -1.0 if ao < 0 else 0.0)
+        williams = -100.0 if highest == lowest else -100.0 * (highest - latest) / (highest - lowest)
+        votes.append(1.0 if williams < -80 else -1.0 if williams > -20 else 0.0)
+        bull_bear = latest - ema(close, 13)[-1]
+        votes.append(1.0 if bull_bear > 0 else -1.0 if bull_bear < 0 else 0.0)
+
+        score = sum(votes) / len(votes)
+        return "BULLISH" if score > 0.1 else "BEARISH" if score < -0.1 else "NEUTRAL"
+    except (KeyError, TypeError, ValueError, IndexError, OverflowError, ZeroDivisionError):
+        return None
+
+
 async def fetch_technical_ratings(session, symbols: list[str]) -> dict[str, dict[str, Any]]:
     """Fetch six Recommend.All timeframes, retrying incomplete rows per symbol."""
     requested = {
