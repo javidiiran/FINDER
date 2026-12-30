@@ -945,7 +945,7 @@ def trigger_5m_filter_status(frame, side, now=None):
 
 
 def trigger_5m(frame, side, now=None):
-    """5m trigger: directional histogram-tip slope; EMA9/EMA21 is not required."""
+    """5m trigger: histogram-tip slope AND EMA9/EMA21 alignment."""
     return trigger_5m_filter_status(frame, side, now).get("trigger")
 
 
