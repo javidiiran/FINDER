@@ -1719,7 +1719,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
         d = pd.DataFrame({
             "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
             "close": [99.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.1] * 45 + [0.4, 0.3, 0.2, 0.15, 0.1],
+            "macd_hist": [0.1] * 44 + [0.5, 0.4, 0.3, 0.1, 0.2, 0.3],
         }, index=index)
         with patch("scanner.indicators", return_value=d):
             result = trigger_15m(
@@ -1728,7 +1728,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
             )
         self.assertEqual(result, index[-1].isoformat())
 
-    def test_15m_allows_fewer_than_40_candles_but_requires_prior_hourly_cross(self):
+    def test_15m_uses_six_closed_bars_without_hourly_cross_or_ema_gate(self):
         from scanner import trigger_15m
         from unittest.mock import patch
         index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
@@ -1740,8 +1740,8 @@ class SmartEntryTriggerTests(unittest.TestCase):
         with patch("scanner.indicators", return_value=d):
             self.assertIsNotNone(trigger_15m(d.iloc[:39], "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
                                              rsi_cross_time=index[-5].isoformat()))
-            self.assertIsNone(trigger_15m(d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                                          rsi_cross_time=None))
+            self.assertIsNotNone(trigger_15m(d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
+                                             rsi_cross_time=None))
 
     def test_5m_trigger_uses_only_two_closed_histogram_tips_and_ema_order(self):
         from scanner import trigger_5m
@@ -1776,7 +1776,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
             result = trigger_5m(d, "SELL", now=now)
         self.assertEqual(result, index[-1].isoformat())
 
-    def test_5m_rejects_opposite_histogram_slope_but_ignores_ema_order(self):
+    def test_5m_rejects_opposite_histogram_slope_and_opposite_ema_order(self):
         from scanner import trigger_5m
         from unittest.mock import patch
         now = pd.Timestamp("2026-12-28T12:06:00Z")
@@ -1793,6 +1793,9 @@ class SmartEntryTriggerTests(unittest.TestCase):
             d.loc[index[-2], "macd_hist"] = 0.1
             d.loc[index[-1], "macd_hist"] = 0.2
             d.loc[index[-1], "ema9"] = 97.0
+            d.loc[index[-1], "ema21"] = 98.0
+            self.assertIsNone(trigger_5m(d, "BUY", now=now))
+            d.loc[index[-1], "ema9"] = 99.0
             d.loc[index[-1], "ema21"] = 98.0
             self.assertIsNotNone(trigger_5m(d, "BUY", now=now))
 
@@ -2589,7 +2592,7 @@ class MarketWindowReportScheduleTests(unittest.TestCase):
         self.assertIn("پایان: 2026-12-29 20:30:00 تهران", report)
 
 class FiveMinuteHistoryMinimumTests(unittest.TestCase):
-    def test_5m_trigger_requires_30_closed_candles(self):
+    def test_5m_trigger_requires_21_closed_candles(self):
         from unittest.mock import patch
         from scanner import trigger_5m
 
@@ -2646,10 +2649,10 @@ class MacdHistogramTurningPointTriggerTests(unittest.TestCase):
         self.assertIsNotNone(self._run_trigger("SELL", [-0.4, -0.1, -0.5, -0.2], 99.0))
 
     def test_buy_valley_crossing_zero_has_upward_follow_through(self):
-        self.assertIsNotNone(self._run_trigger("BUY", [-0.4, -0.1, 0.2, 0.4], 101.0))
+        self.assertIsNotNone(self._run_trigger("BUY", [0.2, 0.1, -0.2, -0.1, 0.1, 0.2], 101.0))
 
     def test_sell_peak_crossing_zero_has_downward_follow_through(self):
-        self.assertIsNotNone(self._run_trigger("SELL", [0.4, 0.1, -0.2, -0.4], 99.0))
+        self.assertIsNotNone(self._run_trigger("SELL", [-0.2, -0.1, 0.2, 0.1, -0.1, -0.2], 99.0))
 
     def test_trigger_accepts_one_turning_point_inside_last_six_bars(self):
         self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.2, 0.3], 101.0))
