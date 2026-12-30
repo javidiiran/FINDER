@@ -936,7 +936,6 @@ async def refresh_candidate_triggers(session, sem, candidates):
             try:
                 frame15 = await candles(session, symbol, "15m", 100)
                 now = pd.Timestamp.now(tz="UTC")
-                frame15 = closed_candles(frame15, 15 * 60, now)
                 t15 = trigger_15m(frame15, side, rsi_cross_time=candidate.get("rsi_cross"))
                 t5 = None
                 if t15:
@@ -2490,7 +2489,6 @@ async def check_entry(session, sem, candidate, market_prices=None, market_window
             )
             now = pd.Timestamp.now(tz="UTC")
             frame1 = closed_candles(frame1, 60 * 60, now)
-            frame15 = closed_candles(frame15, 15 * 60, now)
             if frame1 is None or len(frame1) < 10:
                 return None
             # Preserve the actual latest CLOSED candle. Dropping NaN rows here
