@@ -1712,14 +1712,14 @@ class SmartEntryTriggerTests(unittest.TestCase):
             )
         self.assertEqual(result, index[-1].isoformat())
 
-    def test_15m_rejects_pivot_without_follow_through_or_price_ema_alignment(self):
+    def test_15m_rejects_when_six_bar_pattern_has_only_one_turning_point(self):
         from scanner import trigger_15m
         from unittest.mock import patch
         index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
         d = pd.DataFrame({
             "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
             "close": [99.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.2, 0.15],
+            "macd_hist": [0.1] * 45 + [0.4, 0.3, 0.2, 0.15, 0.1],
         }, index=index)
         with patch("scanner.indicators", return_value=d):
             result = trigger_15m(
