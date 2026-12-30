@@ -5,32 +5,33 @@ from scanner import crossed_up, crossed_down, rank_candidates
 
 
 class Trigger15mHistoryTests(unittest.TestCase):
-    def test_15m_trigger_does_not_require_40_raw_candles(self):
+    def _run(self, side, values, open_last=False):
         from unittest.mock import patch
         from scanner import trigger_15m
+        count = len(values) + (1 if open_last else 0)
+        index = pd.date_range("2026-01-01T00:00:00Z", periods=count, freq="15min")
+        frame = pd.DataFrame({"close": [100.0] * count}, index=index)
+        hist = list(values) + ([999.0] if open_last else [])
+        calculated = pd.DataFrame({"macd_hist": hist}, index=index)
+        now = index[-1] + pd.Timedelta(minutes=5 if open_last else 15)
+        with patch("scanner.macd_histogram_only", return_value=calculated):
+            return trigger_15m(frame, side, now=now)
 
-        index = pd.date_range("2026-01-01T00:00:00Z", periods=39, freq="15min")
-        raw = pd.DataFrame({
-            "open": [10.0] * 39, "high": [12.0] * 39,
-            "low": [9.0] * 39, "close": [11.0] * 39,
-            "volume": [1.0] * 39,
-        }, index=index)
+    def test_buy_v_and_sell_inverted_v(self):
+        self.assertEqual(self._run("BUY", [0.8, 0.4, 0.1, 0.3, 0.6, 0.9]),
+                         "2026-01-01T01:15:00+00:00")
+        self.assertEqual(self._run("SELL", [0.1, 0.4, 0.8, 0.6, 0.3, 0.1]),
+                         "2026-01-01T01:15:00+00:00")
 
-        # Simulate already-warmed indicator output. The four latest closed
-        # histogram bars contain a confirmed BUY valley; EMA20 is aligned.
-        calculated = pd.DataFrame({
-            "close": [11.0] * 39,
-            "ema20": [10.0] * 39,
-            "macd_hist": [3.0] * 35 + [3.0, 1.0, 4.0, 2.0],
-        }, index=index)
+    def test_zero_axis_is_irrelevant_including_crossing(self):
+        self.assertIsNotNone(self._run("BUY", [0.3, 0.1, -0.2, -0.1, 0.2, 0.4]))
+        self.assertIsNotNone(self._run("SELL", [-0.3, -0.1, 0.2, 0.1, -0.2, -0.4]))
 
-        with patch("scanner.indicators", return_value=calculated):
-            result = trigger_15m(
-                raw, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                rsi_cross_time="2026-01-01T00:00:00+00:00",
-            )
+    def test_open_latest_candle_is_ignored(self):
+        self.assertIsNotNone(self._run("BUY", [0.8, 0.4, 0.1, 0.3, 0.6, 0.9], open_last=True))
 
-        self.assertEqual(result, index[-1].isoformat())
+    def test_monotonic_histogram_does_not_form_a_v(self):
+        self.assertIsNone(self._run("BUY", [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]))
 
 
 class ListenerStateMergeTests(unittest.TestCase):
@@ -1654,17 +1655,12 @@ class SmartEntryTriggerTests(unittest.TestCase):
 
     def test_hourly_box_reentry_rechecks_live_histogram_slope_and_rsi_only(self):
         from scanner import hourly_box_reentry_matches_side
-        buy = pd.DataFrame({
-            "macd_hist": [-0.5, -0.3],
-            "rsi": [42.0, 55.0], "rsi_sig": [45.0, 50.0],
-            # MACD line ordering is deliberately opposite and must not matter.
-            "macd": [-2.0, -2.0], "macd_sig": [-1.0, -1.0],
-        })
-        sell = pd.DataFrame({
-            "macd_hist": [0.5, 0.3],
-            "rsi": [58.0, 45.0], "rsi_sig": [55.0, 50.0],
-            "macd": [2.0, 2.0], "macd_sig": [1.0, 1.0],
-        })
+        buy = pd.DataFrame({"macd_hist": [-0.5, -0.3], "rsi": [42.0, 55.0],
+                            "rsi_sig": [45.0, 50.0], "macd": [-2.0, -2.0],
+                            "macd_sig": [-1.0, -1.0]})
+        sell = pd.DataFrame({"macd_hist": [0.5, 0.3], "rsi": [58.0, 45.0],
+                             "rsi_sig": [55.0, 50.0], "macd": [2.0, 2.0],
+                             "macd_sig": [1.0, 1.0]})
         self.assertTrue(hourly_box_reentry_matches_side({"side": "BUY"}, buy))
         self.assertTrue(hourly_box_reentry_matches_side({"side": "SELL"}, sell))
         buy_bad_rsi = buy.copy()
@@ -1680,141 +1676,21 @@ class SmartEntryTriggerTests(unittest.TestCase):
         sell_bad_slope.loc[1, "macd_hist"] = 0.6
         self.assertFalse(hourly_box_reentry_matches_side({"side": "SELL"}, sell_bad_slope))
 
-    def test_15m_buy_requires_real_valley_and_follow_through(self):
-        from scanner import trigger_15m
+    def test_15m_and_5m_trigger_rules_are_macd_histogram_only(self):
         from unittest.mock import patch
-        index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
-        d = pd.DataFrame({
-            "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
-            "close": [101.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.5, 0.2],
-        }, index=index)
-        with patch("scanner.indicators", return_value=d):
-            result = trigger_15m(
-                d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                rsi_cross_time=index[-5].isoformat(),
-            )
-        self.assertEqual(result, index[-1].isoformat())
-
-    def test_15m_sell_requires_real_peak_and_follow_through(self):
-        from scanner import trigger_15m
-        from unittest.mock import patch
-        index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
-        d = pd.DataFrame({
-            "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
-            "close": [99.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [-0.1] * 46 + [-0.4, -0.1, -0.5, -0.2],
-        }, index=index)
-        with patch("scanner.indicators", return_value=d):
-            result = trigger_15m(
-                d, "SELL", now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                rsi_cross_time=index[-5].isoformat(),
-            )
-        self.assertEqual(result, index[-1].isoformat())
-
-    def test_15m_accepts_six_bar_pattern_with_one_turning_point(self):
-        from scanner import trigger_15m
-        from unittest.mock import patch
-        index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
-        d = pd.DataFrame({
-            "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
-            "close": [99.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.1] * 44 + [0.5, 0.4, 0.3, 0.1, 0.2, 0.3],
-        }, index=index)
-        with patch("scanner.indicators", return_value=d):
-            result = trigger_15m(
-                d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                rsi_cross_time=index[-5].isoformat(),
-            )
-        self.assertEqual(result, index[-1].isoformat())
-
-    def test_15m_uses_six_closed_bars_without_hourly_cross_or_ema_gate(self):
-        from scanner import trigger_15m
-        from unittest.mock import patch
-        index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
-        d = pd.DataFrame({
-            "macd": [0.0] * 50, "macd_sig": [0.0] * 50,
-            "close": [101.0] * 50, "ema20": [100.0] * 50,
-            "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.5, 0.2],
-        }, index=index)
-        with patch("scanner.indicators", return_value=d):
-            self.assertIsNotNone(trigger_15m(d.iloc[:39], "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                                             rsi_cross_time=index[-5].isoformat()))
-            self.assertIsNotNone(trigger_15m(d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                                             rsi_cross_time=None))
-
-    def test_5m_trigger_uses_only_two_closed_histogram_tips_and_ema_order(self):
-        from scanner import trigger_5m
-        from unittest.mock import patch
-        now = pd.Timestamp("2026-12-28T12:06:00Z")
-        index = pd.date_range(end="2026-12-28T12:00:00Z", periods=30, freq="5min")
-        d = pd.DataFrame({
-            "open": [99.0] * 30, "high": [100.0] * 30,
-            "low": [98.0] * 30, "close": [90.0] * 30,
-            "volume": [1.0] * 30, "ema20": [100.0] * 30,
-            "ema9": [99.0] * 30, "ema21": [98.5] * 30,
-            "macd_hist": [0.1] * 28 + [0.2, 0.3],
-        }, index=index)
-        with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
-            result = trigger_5m(d, "BUY", now=now)
-        # No breakout, volume, or EMA20 confirmation is needed.
-        self.assertEqual(result, index[-1].isoformat())
-
-    def test_5m_trigger_sell_requires_negative_tip_slope_and_ema9_below_ema21(self):
-        from scanner import trigger_5m
-        from unittest.mock import patch
-        now = pd.Timestamp("2026-12-28T12:06:00Z")
-        index = pd.date_range(end="2026-12-28T12:00:00Z", periods=30, freq="5min")
-        d = pd.DataFrame({
-            "open": [99.0] * 30, "high": [100.0] * 30,
-            "low": [98.0] * 30, "close": [110.0] * 30,
-            "volume": [1.0] * 30, "ema20": [100.0] * 30,
-            "ema9": [98.0] * 30, "ema21": [99.0] * 30,
-            "macd_hist": [0.1] * 28 + [-0.2, -0.3],
-        }, index=index)
-        with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
-            result = trigger_5m(d, "SELL", now=now)
-        self.assertEqual(result, index[-1].isoformat())
-
-    def test_5m_rejects_opposite_histogram_slope_and_opposite_ema_order(self):
-        from scanner import trigger_5m
-        from unittest.mock import patch
-        now = pd.Timestamp("2026-12-28T12:06:00Z")
-        index = pd.date_range(end="2026-12-28T12:00:00Z", periods=30, freq="5min")
-        d = pd.DataFrame({
-            "open": [99.0] * 30, "high": [100.0] * 30,
-            "low": [98.0] * 30, "close": [99.0] * 30,
-            "volume": [1.0] * 30, "ema20": [98.0] * 30,
-            "ema9": [99.0] * 30, "ema21": [98.0] * 30,
-            "macd_hist": [0.1] * 28 + [0.3, 0.2],
-        }, index=index)
-        with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
-            self.assertIsNone(trigger_5m(d, "BUY", now=now))
-            d.loc[index[-2], "macd_hist"] = 0.1
-            d.loc[index[-1], "macd_hist"] = 0.2
-            d.loc[index[-1], "ema9"] = 97.0
-            d.loc[index[-1], "ema21"] = 98.0
-            self.assertIsNone(trigger_5m(d, "BUY", now=now))
-            d.loc[index[-1], "ema9"] = 99.0
-            d.loc[index[-1], "ema21"] = 98.0
-            self.assertIsNotNone(trigger_5m(d, "BUY", now=now))
-
-    def test_5m_trigger_ignores_the_unclosed_latest_candle(self):
-        from scanner import trigger_5m
-        from unittest.mock import patch
-        now = pd.Timestamp("2026-12-28T12:02:00Z")
-        index = pd.date_range(end="2026-12-28T12:00:00Z", periods=30, freq="5min")
-        d = pd.DataFrame({
-            "open": [99.0] * 30, "high": [100.0] * 30,
-            "low": [98.0] * 30, "close": [99.0] * 30,
-            "volume": [1.0] * 30, "ema20": [98.0] * 30,
-            "ema9": [99.0] * 30, "ema21": [98.5] * 30,
-            "macd_hist": [0.1] * 27 + [0.4, 0.3, 0.8],
-        }, index=index)
-        # The open candle's higher histogram tip would reverse the closed-bar slope.
-        with patch("scanner.indicators", side_effect=lambda frame: d.loc[frame.index]):
-            result = trigger_5m(d, "BUY", now=now)
-        self.assertIsNone(result)
+        from scanner import trigger_15m, trigger_5m
+        idx15 = pd.date_range("2026-01-01T00:00:00Z", periods=6, freq="15min")
+        frame15 = pd.DataFrame({"close": [100.0] * 6, "ema20": [float("nan")] * 6,
+                                "volume": [0.0] * 6}, index=idx15)
+        hist15 = pd.DataFrame({"macd_hist": [0.8, 0.4, 0.1, 0.3, 0.6, 0.9]}, index=idx15)
+        with patch("scanner.macd_histogram_only", return_value=hist15):
+            self.assertIsNotNone(trigger_15m(frame15, "BUY", now=idx15[-1] + pd.Timedelta(minutes=15)))
+        idx5 = pd.date_range("2026-01-01T02:00:00Z", periods=2, freq="5min")
+        frame5 = pd.DataFrame({"close": [1.0, 1.0], "volume": [0.0, 0.0],
+                               "ema9": [float("nan")] * 2, "ema21": [float("nan")] * 2}, index=idx5)
+        hist5 = pd.DataFrame({"macd_hist": [-0.2, 0.3]}, index=idx5)
+        with patch("scanner.macd_histogram_only", return_value=hist5):
+            self.assertIsNotNone(trigger_5m(frame5, "BUY", now=idx5[-1] + pd.Timedelta(minutes=5)))
 
 
 class LogRegRsiCrossoverDirectionTests(unittest.TestCase):
@@ -2592,73 +2468,46 @@ class MarketWindowReportScheduleTests(unittest.TestCase):
         self.assertIn("پایان: 2026-12-29 20:30:00 تهران", report)
 
 class FiveMinuteHistoryMinimumTests(unittest.TestCase):
-    def test_5m_trigger_requires_21_closed_candles(self):
+    def test_macd_warmup_is_indicator_data_not_an_extra_trigger_filter(self):
+        from scanner import macd_histogram_only, trigger_5m
         from unittest.mock import patch
-        from scanner import trigger_5m
+        index = pd.date_range("2026-12-30T10:00:00Z", periods=35, freq="5min")
+        close = pd.Series([100.0 + i * 0.1 + (0.03 if i % 2 else 0.0) for i in range(35)], index=index)
+        frame = pd.DataFrame({"close": close}, index=index)
+        histogram = macd_histogram_only(frame)["macd_hist"]
+        self.assertEqual(int(histogram.notna().sum()), 2)
+        short_index = pd.date_range("2026-12-30T10:00:00Z", periods=2, freq="5min")
+        short = pd.DataFrame({"close": [100.0, 101.0]}, index=short_index)
+        calculated = pd.DataFrame({"macd_hist": [0.1, 0.2]}, index=short_index)
+        with patch("scanner.macd_histogram_only", return_value=calculated):
+            self.assertIsNotNone(trigger_5m(short, "BUY", now=short_index[-1] + pd.Timedelta(minutes=5)))
 
-        short_index = pd.date_range("2026-12-30T10:00:00Z", periods=29, freq="5min")
-        short = pd.DataFrame({"close": [100.0] * 29}, index=short_index)
-        with patch("scanner.indicators") as calculate:
-            self.assertIsNone(
-                trigger_5m(short, "BUY", now=pd.Timestamp("2026-12-30T12:31:00Z"))
-            )
-            calculate.assert_not_called()
-
-        index = pd.date_range("2026-12-30T10:00:00Z", periods=30, freq="5min")
-        raw = pd.DataFrame({"close": [100.0] * 30}, index=index)
-        calculated = pd.DataFrame({
-            "ema9": [100.0] * 29 + [101.0],
-            "ema21": [99.0] * 30,
-            "macd_hist": [0.1] * 29 + [0.2],
-        }, index=index)
-
-        with patch("scanner.indicators", return_value=calculated):
-            result = trigger_5m(
-                raw, "BUY", now=pd.Timestamp("2026-12-30T12:31:00Z")
-            )
-
-        self.assertEqual(result, index[-1].isoformat())
 
 
 
 class MacdHistogramTurningPointTriggerTests(unittest.TestCase):
-    def _run_trigger(self, side, histogram, close):
+    def _run_trigger(self, side, values):
         from unittest.mock import patch
         from scanner import trigger_15m
-        # The trigger evaluates exactly the six latest closed 15m candles.
-        values = list(histogram)
-        if len(values) == 4:
-            values = [values[0], values[0]] + values
-        index = pd.date_range("2026-01-01T00:00:00Z", periods=len(values), freq="15min")
-        calculated = pd.DataFrame({
-            "close": [close] * len(values),
-            "ema20": [100.0] * len(values),
-            "macd_hist": values,
-        }, index=index)
-        raw = pd.DataFrame({"close": [close] * len(values)}, index=index)
-        with patch("scanner.indicators", return_value=calculated):
-            return trigger_15m(
-                raw, side, now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                rsi_cross_time=index[0].isoformat(),
-            )
+        index = pd.date_range("2026-01-01T00:00:00Z", periods=6, freq="15min")
+        frame = pd.DataFrame({"close": [100.0] * 6, "ema20": [float("nan")] * 6}, index=index)
+        calculated = pd.DataFrame({"macd_hist": values}, index=index)
+        with patch("scanner.macd_histogram_only", return_value=calculated):
+            return trigger_15m(frame, side, now=index[-1] + pd.Timedelta(minutes=15))
 
-    def test_buy_above_zero_valley_then_peak_has_upward_tip_slope(self):
-        self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 101.0))
+    def test_buy_v(self):
+        self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.2, 0.3, 0.4, 0.5]))
 
-    def test_sell_below_zero_valley_then_peak_has_downward_tip_slope(self):
-        self.assertIsNotNone(self._run_trigger("SELL", [-0.4, -0.1, -0.5, -0.2], 99.0))
+    def test_sell_inverted_v(self):
+        self.assertIsNotNone(self._run_trigger("SELL", [0.5, 0.4, 0.3, 0.2, 0.1, 0.0]))
 
-    def test_buy_valley_crossing_zero_has_upward_follow_through(self):
-        self.assertIsNotNone(self._run_trigger("BUY", [0.2, 0.1, -0.2, -0.1, 0.1, 0.2], 101.0))
+    def test_zero_cross_does_not_matter(self):
+        self.assertIsNotNone(self._run_trigger("BUY", [0.2, 0.1, -0.2, -0.1, 0.1, 0.2]))
+        self.assertIsNotNone(self._run_trigger("SELL", [-0.2, -0.1, 0.2, 0.1, -0.1, -0.2]))
 
-    def test_sell_peak_crossing_zero_has_downward_follow_through(self):
-        self.assertIsNotNone(self._run_trigger("SELL", [-0.2, -0.1, 0.2, 0.1, -0.1, -0.2], 99.0))
+    def test_no_turning_point_is_rejected(self):
+        self.assertIsNone(self._run_trigger("BUY", [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]))
 
-    def test_trigger_accepts_one_turning_point_inside_last_six_bars(self):
-        self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.2, 0.3], 101.0))
-
-    def test_trigger_does_not_require_ema20_alignment(self):
-        self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 99.0))
 
 
 
@@ -2745,62 +2594,48 @@ class EveryCycleSignalBasketTriggerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TriggerFilterDiagnosticsTests(unittest.TestCase):
-    def test_trigger_filter_counts_are_sequential_and_directional(self):
+    def test_trigger_filter_counts_only_macd_histogram_stages(self):
         from scanner import summarize_trigger_filter_diagnostics
-
         basket = [
-            {"side": "BUY", "trigger_15m_data_ok": True,
-             "trigger_15m_histogram_pass": True, "trigger_15m_ema20_pass": True,
-             "trigger_5m_data_ok": True, "trigger_5m_histogram_pass": True,
-             "trigger_5m_ema9_21_pass": False},
-            {"side": "BUY", "trigger_15m_data_ok": True,
-             "trigger_15m_histogram_pass": True, "trigger_15m_ema20_pass": False},
-            {"side": "BUY", "trigger_15m_data_ok": True,
-             "trigger_15m_histogram_pass": False, "trigger_15m_ema20_pass": True},
-            {"side": "BUY", "trigger_15m_data_ok": False},
-            {"side": "SELL", "trigger_15m_data_ok": True,
-             "trigger_15m_histogram_pass": True, "trigger_15m_ema20_pass": True,
-             "trigger_5m_data_ok": True, "trigger_5m_histogram_pass": True,
-             "trigger_5m_ema9_21_pass": True},
+            {"side": "BUY", "trigger_15m_data_ok": True, "trigger_15m_histogram_pass": True,
+             "trigger_15m_pass": True, "trigger_5m_data_ok": True,
+             "trigger_5m_histogram_pass": True, "trigger_5m_pass": True},
+            {"side": "BUY", "trigger_15m_data_ok": True, "trigger_15m_histogram_pass": True,
+             "trigger_15m_pass": True, "trigger_5m_data_ok": False},
+            {"side": "BUY", "trigger_15m_data_ok": True, "trigger_15m_histogram_pass": False,
+             "trigger_15m_pass": False},
+            {"side": "BUY", "trigger_15m_data_ok": False, "trigger_15m_pass": False},
+            {"side": "SELL", "trigger_15m_data_ok": True, "trigger_15m_histogram_pass": True,
+             "trigger_15m_pass": True, "trigger_5m_data_ok": True,
+             "trigger_5m_histogram_pass": False, "trigger_5m_pass": False},
         ]
-
         result = summarize_trigger_filter_diagnostics(basket)
-        buy = result["BUY"]
-        self.assertEqual(buy["basket_in"], 4)
-        self.assertEqual(buy["15m_data_ok"], 3)
-        self.assertEqual(buy["15m_data_unknown"], 1)
-        self.assertEqual(buy["15m_histogram_pass"], 2)
-        self.assertEqual(buy["15m_histogram_reject"], 1)
-        self.assertEqual(buy["15m_ema20_pass"], 1)
-        self.assertEqual(buy["15m_ema20_reject"], 1)
-        self.assertEqual(buy["5m_input"], 2)
-        self.assertEqual(buy["5m_data_ok"], 1)
-        self.assertEqual(buy["5m_histogram_pass"], 1)
-        self.assertEqual(buy["5m_ema9_21_pass"], 0)
-        self.assertEqual(buy["5m_ema9_21_reject"], 1)
-        self.assertEqual(buy["5m_pass"], 1)
-        self.assertEqual(result["SELL"]["5m_pass"], 1)
+        self.assertEqual(result["BUY"]["basket_in"], 4)
+        self.assertEqual(result["BUY"]["15m_histogram_pass"], 2)
+        self.assertEqual(result["BUY"]["15m_histogram_reject"], 1)
+        self.assertEqual(result["BUY"]["5m_input"], 2)
+        self.assertEqual(result["BUY"]["5m_data_ok"], 1)
+        self.assertEqual(result["BUY"]["5m_histogram_pass"], 1)
+        self.assertEqual(result["BUY"]["5m_pass"], 1)
+        self.assertEqual(result["SELL"]["5m_histogram_reject"], 1)
 
-    def test_filter_report_includes_separate_15m_and_5m_stages(self):
+    def test_filter_report_has_no_ema_trigger_gate(self):
         from scanner import format_filter_report
-
-        snapshot = {
+        report = format_filter_report({
             "filter_diagnostics": {},
             "trigger_filter_diagnostics": {
-                "BUY": {
-                    "basket_in": 6, "15m_data_ok": 6, "15m_data_unknown": 0,
-                    "15m_histogram_pass": 4, "15m_histogram_reject": 2,
-                    "15m_ema20_pass": 3, "15m_ema20_reject": 1, "15m_pass": 3,
-                    "5m_input": 3, "5m_data_ok": 3, "5m_data_unknown": 0,
-                    "5m_histogram_pass": 2, "5m_histogram_reject": 1,
-                    "5m_ema9_21_pass": 1, "5m_ema9_21_reject": 1, "5m_pass": 1,
-                },
+                "BUY": {"basket_in": 4, "15m_data_ok": 3, "15m_histogram_pass": 2,
+                        "15m_histogram_reject": 1, "15m_pass": 2, "5m_input": 2,
+                        "5m_data_ok": 2, "5m_histogram_pass": 1,
+                        "5m_histogram_reject": 1, "5m_pass": 1},
                 "SELL": {},
             },
-        }
-        report = format_filter_report(snapshot)
-        self.assertIn("اثر فیلترهای تریگر روی سبد فعلی", report)
-        self.assertIn("15m فیلتر هیستوگرام MACD: عبور 4 | رد 2", report)
-        self.assertIn("15m فیلتر قیمت نسبت به EMA20: عبور 3 | رد 1", report)
-        self.assertIn("5m فیلتر شیب دو نوک هیستوگرام MACD: عبور 2 | رد 1", report)
-        self.assertIn("5m فیلتر ترتیب EMA9/EMA21: عبور 1 | رد 1", report)
+        })
+        self.assertIn("15m فیلتر هیستوگرام MACD", report)
+        self.assertIn("5m فیلتر شیب دو نوک هیستوگرام MACD", report)
+        self.assertNotIn("EMA20", report)
+        self.assertNotIn("EMA9/EMA21", report)
+
+
+
+
