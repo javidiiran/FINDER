@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from charts import render_chart
 from smc_breakout import candles_from_rows, build_all_smc_boxes, ob_price_bounds
-from technical_ratings import fetch_technical_ratings
+from technical_ratings import fetch_technical_ratings, calculate_local_technical_rating
 from fatigue_guard import evaluate_hourly_fatigue
 
 import aiohttp
@@ -2340,6 +2340,11 @@ def _saved_signal_marker(signal):
 
 def format_saved_signal(x, n=None, btc_fallback=None):
     """NEXUS-style compact archived-signal line; keep missing checkpoints as dashes."""
+    ratings = x.get("technical_ratings_all") or {}
+    rating_text = " ".join(
+        f"{tf} {technical_rating_dot(ratings.get(tf))}"
+        for tf in ("5m", "15m", "30m", "1h", "4h", "1d")
+    )
     checkpoints = []
     for hours, label in ((1, "۱ساعت"), (6, "۶ساعت"), (12, "۱۲ساعت"), (24, "۲۴ساعت")):
         value = _saved_checkpoint_price(x, hours)
@@ -2350,7 +2355,8 @@ def format_saved_signal(x, n=None, btc_fallback=None):
         f"صدور: {_display_number(x.get('price'), 8).rstrip('0').rstrip('.')} | "
         f"SL: {_display_number(x.get('stop_loss'), 8).rstrip('0').rstrip('.')} | "
         f"TP: {_display_number(x.get('tp_24h'), 10).rstrip('0').rstrip('.')} | "
-        + " | ".join(checkpoints)
+        + f" | Technical Rating: {rating_text}"
+        + " | " + " | ".join(checkpoints)
         + f" | اولین برخورد: {_saved_first_touch(x)}"
     )
 
@@ -2614,6 +2620,55 @@ async def scan_hourly_symbol(session, sem, symbol, state, market_prices=None, te
         except Exception as exc:
             logging.warning("1h %s: %s", symbol, exc)
             return None
+
+
+
+
+async def refresh_missing_technical_ratings(session, sem, items):
+    """Fill unavailable six-timeframe ratings from closed Kraken candles; report-only."""
+    timeframes = {
+        "5m": (300, "5m"), "15m": (900, "15m"), "30m": (1800, "30m"),
+        "1h": (3600, "1h"), "4h": (14400, "4h"), "1d": (86400, "1d"),
+    }
+    valid = {"BULLISH", "BEARISH", "NEUTRAL"}
+
+    async def refresh(item):
+        if not isinstance(item, dict) or not item.get("symbol"):
+            return
+        ratings = dict(item.get("technical_ratings_all") or {})
+        missing = [tf for tf in timeframes if ratings.get(tf) not in valid]
+        if not missing:
+            return
+
+        async def fetch_one(tf):
+            seconds, interval = timeframes[tf]
+            try:
+                async with sem:
+                    frame = await candles(session, item["symbol"], interval, 260)
+                frame = closed_candles(frame, seconds)
+                return tf, calculate_local_technical_rating(frame)
+            except Exception as exc:
+                logging.warning("%s local Technical Rating %s unavailable: %s", item["symbol"], tf, exc)
+                return tf, None
+
+        recovered = await asyncio.gather(*(fetch_one(tf) for tf in missing))
+        fallback_used = []
+        for tf, value in recovered:
+            if value in valid:
+                ratings[tf] = value
+                fallback_used.append(tf)
+        item["technical_ratings_all"] = {
+            tf: ratings.get(tf) if ratings.get(tf) in valid else None for tf in timeframes
+        }
+        available = sum(value in valid for value in item["technical_ratings_all"].values())
+        item["technical_rating_status"] = (
+            "ok" if available == len(timeframes) else "partial" if available else "unavailable"
+        )
+        if fallback_used:
+            item["technical_rating_source"] = "TradingView Recommend.All + Kraken OHLC local fallback"
+            item["technical_rating_fallback_timeframes"] = fallback_used
+
+    await asyncio.gather(*(refresh(item) for item in items if isinstance(item, dict)))
 
 
 def calculate_trade_plan(side, entry, hourly_last10, lr_mid, lr_slope_log):
@@ -2902,6 +2957,17 @@ async def main():
             logging.info("Received live prices for %d/%d PF contracts", len(market_prices), len(symbols))
             rating_symbols = list(dict.fromkeys([*symbols, "PF_XBTUSD"]))
             ratings = await fetch_technical_ratings(session, rating_symbols)
+            btc_rating = ratings.get("PF_XBTUSD", {})
+            btc_rating_item = {
+                "symbol": "PF_XBTUSD",
+                "technical_ratings_all": dict(btc_rating.get("ratings") or {}),
+            }
+            await refresh_missing_technical_ratings(session, sem, [btc_rating_item])
+            btc_rating["ratings"] = btc_rating_item.get("technical_ratings_all", {})
+            btc_rating["status"] = btc_rating_item.get("technical_rating_status", btc_rating.get("status", "unavailable"))
+            if btc_rating_item.get("technical_rating_source"):
+                btc_rating["source"] = btc_rating_item["technical_rating_source"]
+            ratings["PF_XBTUSD"] = btc_rating
             rating_ok = sum(1 for x in ratings.values() if x.get("ratings", {}).get("1h") is not None)
             logging.info("TradingView Technical Rating 1h available: %d/%d", rating_ok, len(rating_symbols))
             btc_rating = ratings.get("PF_XBTUSD", {})
@@ -2944,6 +3010,11 @@ async def main():
             )
             candidates, reserve_candidates = await refresh_signal_basket_triggers(
                 session, sem, candidates, reserve_candidates
+            )
+            # Technical Rating is report-only. Recover blank TradingView fields from
+            # closed Kraken candles before persisting the Top-10 and signal snapshots.
+            await refresh_missing_technical_ratings(
+                session, sem, candidates + reserve_candidates
             )
             # A large scan cycle can cross the seven-hour deadline after discovery.
             # Recheck at the snapshot boundary so an expired direction cannot remain
