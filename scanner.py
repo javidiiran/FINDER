@@ -812,24 +812,18 @@ def histogram_tip_slope_matches_side(histogram, side):
 
 
 def histogram_pivot_confirmation(histogram, side):
-    """Confirm one directional MACD-histogram V/ inverted-V in the latest six closed 15m bars."""
+    """One V (BUY) or inverted-V (SELL) in the latest six closed 15m histogram bars."""
     values = np.asarray(histogram, dtype=float)[-6:]
     if len(values) != 6 or not np.isfinite(values).all() or side not in ("BUY", "SELL"):
         return False
-
-    # BUY: one local trough followed by an upward slope to the latest bar.
-    # SELL: one local peak followed by a downward slope to the latest bar.
-    # The zero line is deliberately irrelevant; a valid shape may cross it.
+    # One local trough/peak is enough; the zero-line location is irrelevant.
     for pivot in range(4, 0, -1):
-        left, middle, right = values[pivot - 1], values[pivot], values[pivot + 1]
-        if side == "BUY" and middle < left and middle < right:
-            slope = (values[-1] - middle) / (5 - pivot)
-            return bool(slope > 0)
-        if side == "SELL" and middle > left and middle > right:
-            slope = (values[-1] - middle) / (5 - pivot)
-            return bool(slope < 0)
+        left, tip, right = values[pivot - 1], values[pivot], values[pivot + 1]
+        if side == "BUY" and tip < left and tip < right:
+            return bool(values[-1] > tip)
+        if side == "SELL" and tip > left and tip > right:
+            return bool(values[-1] < tip)
     return False
-
 
 
 def trigger_15m_filter_status(frame, side, now=None):
@@ -868,9 +862,7 @@ def trigger_15m_filter_status(frame, side, now=None):
 
 
 def trigger_15m(frame, side, now=None, rsi_cross_time=None):
-    """15m trigger: prior 1h RSI cross plus six-bar histogram confirmation; EMA20 is not required."""
-    if not rsi_cross_time:
-        return None
+    """15m trigger: one directional histogram V in six closed bars; no RSI/EMA gate."""
     return trigger_15m_filter_status(frame, side, now).get("trigger")
 
 
@@ -917,12 +909,12 @@ def trigger_10m(frame, side):
 
 
 def trigger_5m_filter_status(frame, side, now=None):
-    """5m trigger: directional MACD-histogram slope; EMA9/21 is diagnostic only."""
+    """5m trigger: histogram-tip slope AND EMA9/EMA21 alignment."""
     status = {"data_ok": False, "histogram_pass": False, "ema9_21_pass": False, "trigger": None}
     if frame is None or side not in ("BUY", "SELL"):
         return status
     frame = closed_candles(frame, 5 * 60, now)
-    if frame is None or len(frame) < 30:
+    if frame is None or len(frame) < 21:
         return status
     d = indicators(frame)
     if "macd_hist" not in d:
@@ -946,8 +938,7 @@ def trigger_5m_filter_status(frame, side, now=None):
             )
         except (TypeError, ValueError):
             status["ema9_21_pass"] = False
-    # EMA9/21 is retained as a diagnostic only; it no longer blocks the 5m trigger.
-    if status["histogram_pass"]:
+    if status["histogram_pass"] and status["ema9_21_pass"]:
         status["trigger"] = recent.index[-1].isoformat()
     return status
 
@@ -967,7 +958,7 @@ async def refresh_candidate_triggers(session, sem, candidates):
                 frame15 = await candles(session, symbol, "15m", 100)
                 now = pd.Timestamp.now(tz="UTC")
                 status15 = trigger_15m_filter_status(frame15, side, now)
-                t15 = status15["trigger"] if candidate.get("rsi_cross") else None
+                t15 = status15["trigger"]
                 status5 = {"data_ok": False, "histogram_pass": False,
                            "ema9_21_pass": False, "trigger": None}
                 if t15:
