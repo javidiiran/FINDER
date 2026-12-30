@@ -2562,7 +2562,7 @@ async def scan_hourly_symbol(session, sem, symbol, state, market_prices=None, te
             rating_1h = rating.get("ratings", {}).get("1h")
             setup["technical_rating_1h"] = rating_1h
             setup["technical_ratings_all"] = dict(rating.get("ratings", {}))
-            setup["technical_rating_source"] = rating.get("source", "TradingView Recommend.All")
+            setup["technical_rating_source"] = rating.get("source", "Kraken OHLCV local 26-vote")
             setup["technical_rating_status"] = rating.get("status", "unavailable")
             # Backfill cross-candle values for setups created before those report
             # fields existed; recover only from the exact stored closed-candle timestamp.
@@ -2981,7 +2981,7 @@ async def main():
                 btc_rating["source"] = btc_rating_item["technical_rating_source"]
             ratings["PF_XBTUSD"] = btc_rating
             rating_ok = sum(1 for x in ratings.values() if x.get("ratings", {}).get("1h") is not None)
-            logging.info("TradingView Technical Rating 1h available: %d/%d", rating_ok, len(rating_symbols))
+            logging.info("Kraken local Technical Rating 1h available: %d/%d", rating_ok, len(rating_symbols))
             btc_rating = ratings.get("PF_XBTUSD", {})
             logging.info("BTC Technical Rating status=%s ticker=%s", btc_rating.get("status", "missing"), btc_rating.get("ticker", "missing"))
             btc_hourly = None
