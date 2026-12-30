@@ -2737,9 +2737,12 @@ async def main():
             logging.info("Cycle %d: scanning all %d active PF futures contracts for 1h crosses", cycle, len(symbols))
             market_prices = await current_market_prices(session)
             logging.info("Received live prices for %d/%d PF contracts", len(market_prices), len(symbols))
-            ratings = await fetch_technical_ratings(session, symbols)
+            rating_symbols = list(dict.fromkeys([*symbols, "PF_XBTUSD"]))
+            ratings = await fetch_technical_ratings(session, rating_symbols)
             rating_ok = sum(1 for x in ratings.values() if x.get("ratings", {}).get("1h") is not None)
-            logging.info("TradingView Technical Rating 1h available: %d/%d", rating_ok, len(symbols))
+            logging.info("TradingView Technical Rating 1h available: %d/%d", rating_ok, len(rating_symbols))
+            btc_rating = ratings.get("PF_XBTUSD", {})
+            logging.info("BTC Technical Rating status=%s ticker=%s", btc_rating.get("status", "missing"), btc_rating.get("ticker", "missing"))
             btc_hourly = None
             btc_data = None
             try:
