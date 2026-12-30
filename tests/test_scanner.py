@@ -1776,7 +1776,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
             result = trigger_5m(d, "SELL", now=now)
         self.assertEqual(result, index[-1].isoformat())
 
-    def test_5m_rejects_opposite_histogram_slope_or_ema_order(self):
+    def test_5m_rejects_opposite_histogram_slope_but_ignores_ema_order(self):
         from scanner import trigger_5m
         from unittest.mock import patch
         now = pd.Timestamp("2026-12-28T12:06:00Z")
@@ -1794,7 +1794,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
             d.loc[index[-1], "macd_hist"] = 0.2
             d.loc[index[-1], "ema9"] = 97.0
             d.loc[index[-1], "ema21"] = 98.0
-            self.assertIsNone(trigger_5m(d, "BUY", now=now))
+            self.assertIsNotNone(trigger_5m(d, "BUY", now=now))
 
     def test_5m_trigger_ignores_the_unclosed_latest_candle(self):
         from scanner import trigger_5m
@@ -2622,13 +2622,17 @@ class MacdHistogramTurningPointTriggerTests(unittest.TestCase):
     def _run_trigger(self, side, histogram, close):
         from unittest.mock import patch
         from scanner import trigger_15m
-        index = pd.date_range("2026-01-01T00:00:00Z", periods=4, freq="15min")
+        # The trigger evaluates exactly the six latest closed 15m candles.
+        values = list(histogram)
+        if len(values) == 4:
+            values = [values[0], values[0]] + values
+        index = pd.date_range("2026-01-01T00:00:00Z", periods=len(values), freq="15min")
         calculated = pd.DataFrame({
-            "close": [close] * 4,
-            "ema20": [100.0] * 4,
-            "macd_hist": histogram,
+            "close": [close] * len(values),
+            "ema20": [100.0] * len(values),
+            "macd_hist": values,
         }, index=index)
-        raw = pd.DataFrame({"close": [close] * 4}, index=index)
+        raw = pd.DataFrame({"close": [close] * len(values)}, index=index)
         with patch("scanner.indicators", return_value=calculated):
             return trigger_15m(
                 raw, side, now=pd.Timestamp("2026-01-02T00:00:00Z"),
@@ -2636,28 +2640,24 @@ class MacdHistogramTurningPointTriggerTests(unittest.TestCase):
             )
 
     def test_buy_above_zero_valley_then_peak_has_upward_tip_slope(self):
-        result = self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 101.0)
-        self.assertIsNotNone(result)
+        self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 101.0))
 
     def test_sell_below_zero_valley_then_peak_has_downward_tip_slope(self):
-        result = self._run_trigger("SELL", [-0.4, -0.1, -0.5, -0.2], 99.0)
-        self.assertIsNotNone(result)
+        self.assertIsNotNone(self._run_trigger("SELL", [-0.4, -0.1, -0.5, -0.2], 99.0))
 
     def test_buy_below_zero_deep_peak_then_shallow_valley_has_upward_slope(self):
-        result = self._run_trigger("BUY", [-0.1, -0.4, -0.2, -0.5], 101.0)
-        self.assertIsNotNone(result)
+        self.assertIsNotNone(self._run_trigger("BUY", [-0.1, -0.4, -0.2, -0.5], 101.0))
 
     def test_sell_above_zero_peak_then_valley_has_downward_slope(self):
-        result = self._run_trigger("SELL", [0.1, 0.4, 0.2, 0.5], 99.0)
-        self.assertIsNotNone(result)
+        self.assertIsNotNone(self._run_trigger("SELL", [0.1, 0.4, 0.2, 0.5], 99.0))
 
-    def test_trigger_requires_two_turning_points_inside_last_four_bars(self):
-        result = self._run_trigger("BUY", [0.4, 0.1, 0.2, 0.3], 101.0)
-        self.assertIsNone(result)
+    def test_trigger_requires_two_turning_points_inside_last_six_bars(self):
+        self.assertIsNone(self._run_trigger("BUY", [0.4, 0.1, 0.2, 0.3], 101.0))
 
-    def test_trigger_still_requires_ema20_alignment(self):
-        result = self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 99.0)
-        self.assertIsNone(result)
+    def test_trigger_does_not_require_ema20_alignment(self):
+        self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 99.0))
+
+
 
 class SignalBasketTests(unittest.TestCase):
     def test_signal_basket_contains_top10_and_reserve_once(self):
@@ -2770,12 +2770,12 @@ class TriggerFilterDiagnosticsTests(unittest.TestCase):
         self.assertEqual(buy["15m_histogram_reject"], 1)
         self.assertEqual(buy["15m_ema20_pass"], 1)
         self.assertEqual(buy["15m_ema20_reject"], 1)
-        self.assertEqual(buy["5m_input"], 1)
+        self.assertEqual(buy["5m_input"], 2)
         self.assertEqual(buy["5m_data_ok"], 1)
         self.assertEqual(buy["5m_histogram_pass"], 1)
         self.assertEqual(buy["5m_ema9_21_pass"], 0)
         self.assertEqual(buy["5m_ema9_21_reject"], 1)
-        self.assertEqual(buy["5m_pass"], 0)
+        self.assertEqual(buy["5m_pass"], 1)
         self.assertEqual(result["SELL"]["5m_pass"], 1)
 
     def test_filter_report_includes_separate_15m_and_5m_stages(self):
