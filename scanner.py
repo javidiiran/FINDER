@@ -883,7 +883,7 @@ def trigger_15m_filter_status(frame, side, now=None):
 
 
 def trigger_15m(frame, side, now=None, rsi_cross_time=None):
-    """15m trigger: prior 1h RSI cross, histogram pivot slope, then EMA20 alignment."""
+    """15m trigger: prior 1h RSI cross plus six-bar histogram confirmation; EMA20 is not required."""
     if not rsi_cross_time:
         return None
     return trigger_15m_filter_status(frame, side, now).get("trigger")
@@ -969,7 +969,7 @@ def trigger_5m_filter_status(frame, side, now=None):
 
 
 def trigger_5m(frame, side, now=None):
-    """5m trigger: directional histogram-tip slope followed by EMA9/EMA21 ordering."""
+    """5m trigger: directional histogram-tip slope; EMA9/EMA21 is not required."""
     return trigger_5m_filter_status(frame, side, now).get("trigger")
 
 
@@ -1024,7 +1024,7 @@ def summarize_trigger_filter_diagnostics(candidates):
         rows = [x for x in (candidates or []) if isinstance(x, dict) and x.get("side") == side]
         fifteen = [x for x in rows if x.get("trigger_15m_data_ok")]
         fifteen_hist = [x for x in fifteen if x.get("trigger_15m_histogram_pass")]
-        five_reached = [x for x in rows if x.get("trigger_5m_evaluated", x.get("trigger_15m_pass"))]
+        five_reached = [x for x in rows if x.get("trigger_5m_evaluated", x.get("trigger_15m_pass", bool(x.get("trigger_15m_data_ok") and x.get("trigger_15m_histogram_pass"))))]
         five_data = [x for x in five_reached if x.get("trigger_5m_data_ok")]
         five_hist = [x for x in five_data if x.get("trigger_5m_histogram_pass")]
         fifteen_ema = [x for x in fifteen_hist if x.get("trigger_15m_ema20_pass")]
