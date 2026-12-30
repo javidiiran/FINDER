@@ -1237,13 +1237,12 @@ def rsi_position_description(item):
 
 
 def update_top10_reserve(state, ranked_all, current_top10, now=None):
-    """Keep displaced former Top-10 setups for at most 3h from their first Top-10 entry."""
+    """Keep qualified displaced former Top-10 setups until invalidated or promoted."""
     now_value = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
     if now_value.tzinfo is None:
         now_value = now_value.tz_localize("UTC")
     now_value = now_value.tz_convert("UTC")
     now_text = now_value.isoformat()
-    reserve_deadline = pd.Timedelta(hours=3)
 
     def same_setup(left, right):
         return (
@@ -1287,14 +1286,10 @@ def update_top10_reserve(state, ranked_all, current_top10, now=None):
         first_top10 = timestamp(previous.get("last_top10_at"))
         if first_top10 is None:
             continue
-        age = now_value - first_top10
-        if age < pd.Timedelta(0) or age >= reserve_deadline:
-            continue
         reserve_by_symbol[symbol] = {
             **latest,
             "last_top10_at": first_top10.isoformat(),
             "displaced_at": previous.get("displaced_at") or now_text,
-            "reserve_expires_at": (first_top10 + reserve_deadline).isoformat(),
         }
 
     next_members = []
@@ -1698,7 +1693,7 @@ def technical_rating_dot(value):
 
 
 def format_basket_report(snapshot, now=None):
-    """Display Top-10 and every still-valid displaced member of its 3h reserve."""
+    """Display Top-10 and every still-valid displaced former Top-10 member."""
     main = [
         item for item in snapshot.get("candidates", [])
         if isinstance(item, dict) and candidate_report_eligible(item)
@@ -1716,7 +1711,7 @@ def format_basket_report(snapshot, now=None):
     lines = [
         f"🧺 ارزهای سبد | آخرین به‌روزرسانی: {snapshot.get('updated_at_tehran', 'نامشخص')} تهران",
         f"تاپ‌تن: {len(main)} | رزرو معتبر: {len(reserve)} | مجموع: {len(main) + len(reserve)}",
-        "رزرو فقط شامل اعضای قبلی تاپ‌تن است که هنوز شروط اولیه را دارند و از زمان اولین ورودشان کمتر از ۳ ساعت گذشته است.",
+        "رزرو فقط شامل اعضای قبلی تاپ‌تن است که هنوز شروط اولیه را دارند؛ تا زمان حفظ شرایط در سبد می‌مانند.",
         "",
         "🏆 ده ارز برتر",
     ]
@@ -1729,13 +1724,8 @@ def format_basket_report(snapshot, now=None):
     lines.extend(["", "🛟 ارزهای رزرو"])
     for n, item in enumerate(reserve, 1):
         side = "🟢 BUY" if item.get("side") == "BUY" else "🔴 SELL"
-        expiry = pd.to_datetime(item.get("reserve_expires_at"), utc=True, errors="coerce")
-        remaining = "نامشخص"
-        if pd.notna(expiry):
-            seconds = max(0, int((expiry - current).total_seconds()))
-            remaining = f"{seconds // 3600}ساعت و {(seconds % 3600) // 60}دقیقه"
         lines.append(
-            f"{n}. {side} {item.get('symbol')} | مهلت باقی‌مانده: {remaining} | "
+            f"{n}. {side} {item.get('symbol')} | تا زمان حفظ شرایط معتبر | "
             f"15m {trigger_mark(item.get('trigger_15m_pass', bool(item.get('trigger_15m'))))} "
             f"| 5m {trigger_mark(item.get('trigger_5m_pass', bool(item.get('trigger_5m'))))}"
         )
