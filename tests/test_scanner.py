@@ -1739,7 +1739,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
             )
         self.assertIsNone(result)
 
-    def test_15m_rejects_missing_prior_hourly_cross_and_insufficient_history(self):
+    def test_15m_allows_fewer_than_40_candles_but_requires_prior_hourly_cross(self):
         from scanner import trigger_15m
         from unittest.mock import patch
         index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
@@ -1749,8 +1749,8 @@ class SmartEntryTriggerTests(unittest.TestCase):
             "macd_hist": [0.1] * 46 + [0.4, 0.1, 0.2, 0.3],
         }, index=index)
         with patch("scanner.indicators", return_value=d):
-            self.assertIsNone(trigger_15m(d.iloc[:39], "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
-                                          rsi_cross_time=index[-5].isoformat()))
+            self.assertIsNotNone(trigger_15m(d.iloc[:39], "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
+                                             rsi_cross_time=index[-5].isoformat()))
             self.assertIsNone(trigger_15m(d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
                                           rsi_cross_time=None))
 
