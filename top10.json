@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2026-12-30 18:06:14",
+  "updated_at_tehran": "2026-12-30 18:11:27",
   "count": 0,
   "candidates": [],
   "reserve_count": 0,
@@ -19,9 +19,9 @@
       "macd_aligned": 3,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 40,
-      "technical_rating_opposed": 19,
-      "technical_rating_unknown": 12,
+      "technical_rating_aligned": 0,
+      "technical_rating_opposed": 0,
+      "technical_rating_unknown": 71,
       "all_oscillator_filters_pass": 3
     },
     "SELL": {
@@ -38,9 +38,9 @@
       "macd_aligned": 29,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 18,
-      "technical_rating_opposed": 77,
-      "technical_rating_unknown": 22,
+      "technical_rating_aligned": 0,
+      "technical_rating_opposed": 0,
+      "technical_rating_unknown": 117,
       "all_oscillator_filters_pass": 29
     }
   },
@@ -96,12 +96,12 @@
     "btc_macd_hist_slope": -3.607445451424553,
     "btc_macd_zero_position": "مثبت",
     "btc_technical_ratings_all": {
-      "5m": "BULLISH",
-      "15m": "BULLISH",
-      "30m": "BULLISH",
-      "1h": "BULLISH",
-      "4h": "BULLISH",
-      "1d": "NEUTRAL"
+      "5m": null,
+      "15m": null,
+      "30m": null,
+      "1h": null,
+      "4h": null,
+      "1d": null
     },
     "market_window": {
       "open": false,
@@ -156,12 +156,12 @@
       ],
       "btc_lr_mid_slope_pct": 0.029758599857898638,
       "btc_technical_ratings_all": {
-        "5m": "BULLISH",
-        "15m": "BULLISH",
-        "30m": "BULLISH",
-        "1h": "BULLISH",
-        "4h": "BULLISH",
-        "1d": "NEUTRAL"
+        "5m": null,
+        "15m": null,
+        "30m": null,
+        "1h": null,
+        "4h": null,
+        "1d": null
       }
     }
   },
@@ -218,12 +218,12 @@
     ],
     "btc_lr_mid_slope_pct": 0.029758599857898638,
     "btc_technical_ratings_all": {
-      "5m": "BULLISH",
-      "15m": "BULLISH",
-      "30m": "BULLISH",
-      "1h": "BULLISH",
-      "4h": "BULLISH",
-      "1d": "NEUTRAL"
+      "5m": null,
+      "15m": null,
+      "30m": null,
+      "1h": null,
+      "4h": null,
+      "1d": null
     }
   }
 }
