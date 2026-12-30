@@ -917,10 +917,10 @@ def trigger_10m(frame, side):
 
 def trigger_5m(frame, side, now=None):
     """5m trigger: only directional slope between the last two closed histogram tips and EMA9/EMA21 ordering."""
-    if frame is None or len(frame) < 30 or side not in ("BUY", "SELL"):
+    if frame is None or side not in ("BUY", "SELL"):
         return None
     frame = closed_candles(frame, 5 * 60, now)
-    if frame is None or len(frame) < 30:
+    if frame is None:
         return None
     d = indicators(frame).dropna(subset=["ema9", "ema21", "macd_hist"])
     if len(d) < 2:
