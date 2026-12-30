@@ -1712,7 +1712,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
             )
         self.assertEqual(result, index[-1].isoformat())
 
-    def test_15m_rejects_when_six_bar_pattern_has_only_one_turning_point(self):
+    def test_15m_accepts_six_bar_pattern_with_one_turning_point(self):
         from scanner import trigger_15m
         from unittest.mock import patch
         index = pd.date_range("2026-01-01T00:00:00Z", periods=50, freq="15min")
@@ -1726,7 +1726,7 @@ class SmartEntryTriggerTests(unittest.TestCase):
                 d, "BUY", now=pd.Timestamp("2026-01-02T00:00:00Z"),
                 rsi_cross_time=index[-5].isoformat(),
             )
-        self.assertIsNone(result)
+        self.assertEqual(result, index[-1].isoformat())
 
     def test_15m_allows_fewer_than_40_candles_but_requires_prior_hourly_cross(self):
         from scanner import trigger_15m
@@ -2645,14 +2645,14 @@ class MacdHistogramTurningPointTriggerTests(unittest.TestCase):
     def test_sell_below_zero_valley_then_peak_has_downward_tip_slope(self):
         self.assertIsNotNone(self._run_trigger("SELL", [-0.4, -0.1, -0.5, -0.2], 99.0))
 
-    def test_buy_below_zero_deep_peak_then_shallow_valley_has_upward_slope(self):
-        self.assertIsNotNone(self._run_trigger("BUY", [-0.1, -0.4, -0.2, -0.5], 101.0))
+    def test_buy_valley_crossing_zero_has_upward_follow_through(self):
+        self.assertIsNotNone(self._run_trigger("BUY", [-0.4, -0.1, 0.2, 0.4], 101.0))
 
-    def test_sell_above_zero_peak_then_valley_has_downward_slope(self):
-        self.assertIsNotNone(self._run_trigger("SELL", [0.1, 0.4, 0.2, 0.5], 99.0))
+    def test_sell_peak_crossing_zero_has_downward_follow_through(self):
+        self.assertIsNotNone(self._run_trigger("SELL", [0.4, 0.1, -0.2, -0.4], 99.0))
 
-    def test_trigger_requires_two_turning_points_inside_last_six_bars(self):
-        self.assertIsNone(self._run_trigger("BUY", [0.4, 0.1, 0.2, 0.3], 101.0))
+    def test_trigger_accepts_one_turning_point_inside_last_six_bars(self):
+        self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.2, 0.3], 101.0))
 
     def test_trigger_does_not_require_ema20_alignment(self):
         self.assertIsNotNone(self._run_trigger("BUY", [0.4, 0.1, 0.5, 0.2], 99.0))
