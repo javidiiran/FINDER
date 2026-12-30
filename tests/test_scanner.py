@@ -2623,5 +2623,38 @@ class TriggerFilterDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("EMA9/EMA21", report)
 
 
+class TechnicalRatingFallbackTests(unittest.TestCase):
+    def test_local_ohlc_rating_classifies_directional_market(self):
+        from technical_ratings import calculate_local_technical_rating
 
+        rising = [100.0 + i * 0.5 for i in range(260)]
+        falling = [230.0 - i * 0.5 for i in range(260)]
+        rising_frame = pd.DataFrame({
+            "close": rising,
+            "high": [x + 1.0 for x in rising],
+            "low": [x - 1.0 for x in rising],
+        })
+        falling_frame = pd.DataFrame({
+            "close": falling,
+            "high": [x + 1.0 for x in falling],
+            "low": [x - 1.0 for x in falling],
+        })
+        self.assertEqual(calculate_local_technical_rating(rising_frame), "BULLISH")
+        self.assertEqual(calculate_local_technical_rating(falling_frame), "BEARISH")
+
+    def test_archived_signal_report_includes_six_timeframe_rating_dots(self):
+        from scanner import format_saved_signal
+
+        report = format_saved_signal({
+            "symbol": "PF_TESTUSD", "side": "BUY", "price": 100,
+            "stop_loss": 98, "tp_24h": 105,
+            "technical_ratings_all": {
+                "5m": "BULLISH", "15m": "BEARISH", "30m": "NEUTRAL",
+                "1h": "BULLISH", "4h": "BEARISH", "1d": "BULLISH",
+            },
+        })
+        self.assertIn(
+            "Technical Rating: 5m 🟢 15m 🔴 30m 🟡 1h 🟢 4h 🔴 1d 🟢",
+            report,
+        )
 
