@@ -2744,3 +2744,33 @@ class TopTenLifecycleWindowTests(unittest.TestCase):
         }
         self.assertEqual(build_signal_basket([candidate], []), [])
 
+class TwoHourTriggerWindowTests(unittest.TestCase):
+    def test_15m_confirmation_keeps_5m_window_for_two_hours_only(self):
+        from scanner import trigger_15m_event_active
+        confirmed = pd.Timestamp("2026-12-31T08:00:00Z")
+        self.assertTrue(trigger_15m_event_active(confirmed.isoformat(), confirmed))
+        self.assertTrue(trigger_15m_event_active(
+            confirmed.isoformat(), confirmed + pd.Timedelta(hours=1, minutes=59)
+        ))
+        self.assertFalse(trigger_15m_event_active(
+            confirmed.isoformat(), confirmed + pd.Timedelta(hours=2)
+        ))
+        self.assertFalse(trigger_15m_event_active(
+            confirmed.isoformat(), confirmed - pd.Timedelta(seconds=1)
+        ))
+
+    def test_event_key_is_bound_to_symbol_side_and_original_setup(self):
+        from scanner import trigger_15m_event_key
+        candidate = {
+            "symbol": "PF_TEST", "side": "BUY",
+            "setup_time": "2026-12-31T08:00:00Z",
+        }
+        self.assertEqual(
+            trigger_15m_event_key(candidate),
+            "PF_TEST:BUY:2026-12-31T08:00:00Z",
+        )
+        self.assertNotEqual(
+            trigger_15m_event_key(candidate),
+            trigger_15m_event_key({**candidate, "side": "SELL"}),
+        )
+
