@@ -1020,37 +1020,94 @@ def trigger_5m(frame, side, now=None):
     return trigger_5m_filter_status(frame, side, now).get("trigger")
 
 
-async def refresh_candidate_triggers(session, sem, candidates):
-    """Check 15m filters in order, then check 5m filters only after 15m passes."""
+def trigger_15m_event_key(candidate):
+    """Stable identity for one immutable hourly setup."""
+    setup_time = candidate.get("setup_time") or candidate.get("rsi_cross") or candidate.get("hour_candle")
+    if not setup_time:
+        return None
+    return f"{candidate.get('symbol')}:{candidate.get('side')}:{setup_time}"
+
+
+def trigger_15m_event_active(confirmed_at, now=None):
+    """A confirmed 15m trigger opens a two-hour window for the 5m trigger only."""
+    if not confirmed_at:
+        return False
+    now = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
+    stamp = pd.to_datetime(confirmed_at, utc=True, errors="coerce")
+    if pd.isna(stamp):
+        return False
+    if now.tzinfo is None:
+        now = now.tz_localize("UTC")
+    else:
+        now = now.tz_convert("UTC")
+    age = (now - stamp).total_seconds()
+    return 0 <= age < 2 * 60 * 60
+
+
+async def refresh_candidate_triggers(session, sem, candidates, state=None):
+    """Record each 15m event once; monitor only the 5m MACD slope for two hours."""
+    state = state if isinstance(state, dict) else {}
+    events = state.setdefault("trigger_15m_events", {})
+    if not isinstance(events, dict):
+        events = {}
+    now_utc = pd.Timestamp.now(tz="UTC")
+    events = {
+        key: stamp for key, stamp in events.items()
+        if trigger_15m_event_active(stamp, now_utc)
+    }
+    state["trigger_15m_events"] = events
+
     async def one(candidate):
         symbol, side = candidate["symbol"], candidate["side"]
         async with sem:
             try:
-                frame15 = await candles(session, symbol, "15m", 100)
                 now = pd.Timestamp.now(tz="UTC")
+                frame15 = await candles(session, symbol, "15m", 100)
                 status15 = trigger_15m_filter_status(frame15, side, now)
-                t15 = status15["trigger"]
+                current_t15 = status15["trigger"]
+                event_key = trigger_15m_event_key(candidate)
+                confirmed_at = events.get(event_key) if event_key else None
+                if confirmed_at and not trigger_15m_event_active(confirmed_at, now):
+                    events.pop(event_key, None)
+                    confirmed_at = None
+                if current_t15 and not confirmed_at:
+                    confirmed_at = now.isoformat()
+                    if event_key:
+                        events[event_key] = confirmed_at
+
+                active_window = trigger_15m_event_active(confirmed_at, now)
                 status5 = {"data_ok": False, "histogram_pass": False, "trigger": None}
-                if t15:
+                if active_window:
                     frame5 = await candles(session, symbol, "5m", 100)
                     status5 = trigger_5m_filter_status(
                         frame5, side, pd.Timestamp.now(tz="UTC")
                     )
-                t5 = status5["trigger"] if t15 else None
                 candidate.update({
-                    "trigger_15m": t15, "trigger_5m": t5,
-                    "trigger_15m_pass": bool(t15), "trigger_5m_pass": bool(t5),
+                    "trigger_15m": confirmed_at if active_window else None,
+                    "trigger_15m_confirmed_at": confirmed_at if active_window else None,
+                    "trigger_15m_expires_at": (
+                        (pd.to_datetime(confirmed_at, utc=True) + pd.Timedelta(hours=2)).isoformat()
+                        if active_window else None
+                    ),
+                    "trigger_5m": status5["trigger"] if active_window else None,
+                    "trigger_15m_pass": bool(active_window),
+                    "trigger_5m_pass": bool(active_window and status5["trigger"]),
                     "trigger_15m_data_ok": bool(status15["data_ok"]),
-                    "trigger_15m_histogram_pass": bool(status15["histogram_pass"]),                    "trigger_5m_data_ok": bool(status5["data_ok"]),
-                    "trigger_5m_histogram_pass": bool(status5["histogram_pass"]),                })
+                    "trigger_15m_histogram_pass": bool(status15["histogram_pass"]),
+                    "trigger_5m_evaluated": bool(active_window),
+                    "trigger_5m_data_ok": bool(status5["data_ok"]),
+                    "trigger_5m_histogram_pass": bool(status5["histogram_pass"]),
+                })
             except Exception as exc:
                 logging.warning("Top-10 trigger status %s: %s", symbol, exc)
                 candidate.update({
-                    "trigger_15m": None, "trigger_5m": None,
+                    "trigger_15m": None, "trigger_15m_confirmed_at": None,
+                    "trigger_15m_expires_at": None, "trigger_5m": None,
                     "trigger_15m_pass": False, "trigger_5m_pass": False,
-                    "trigger_15m_data_ok": False,
-                    "trigger_15m_histogram_pass": False,                    "trigger_5m_data_ok": False,
-                    "trigger_5m_histogram_pass": False,                })
+                    "trigger_15m_data_ok": False, "trigger_15m_histogram_pass": False,
+                    "trigger_5m_evaluated": False, "trigger_5m_data_ok": False,
+                    "trigger_5m_histogram_pass": False,
+                })
         return candidate
     return await asyncio.gather(*(one(c) for c in candidates))
 
@@ -2942,10 +2999,7 @@ async def check_entry(session, sem, candidate, market_prices=None, market_window
         return None
     async with sem:
         try:
-            frame1, frame15 = await asyncio.gather(
-                candles(session, symbol, "1h", LOOKBACK + 35),
-                candles(session, symbol, "15m", 100),
-            )
+            frame1 = await candles(session, symbol, "1h", LOOKBACK + 35)
             now = pd.Timestamp.now(tz="UTC")
             frame1 = closed_candles(frame1, 60 * 60, now)
             if frame1 is None or len(frame1) < 10:
@@ -2990,12 +3044,13 @@ async def check_entry(session, sem, candidate, market_prices=None, market_window
             ):
                 logging.info("%s %s entry rejected: 1h LogReg slope no longer aligned", symbol, side)
                 return None
-            t15 = trigger_15m(frame15, side, rsi_cross_time=candidate.get("rsi_cross"))
-            if not t15:
+            t15 = candidate.get("trigger_15m_confirmed_at")
+            trigger_now = pd.Timestamp.now(tz="UTC")
+            if not trigger_15m_event_active(t15, trigger_now):
                 return None
-            frame5 = await candles(session, symbol, "5m", 100)
-            frame5 = closed_candles(frame5, 5 * 60, pd.Timestamp.now(tz="UTC"))
-            t5 = trigger_5m(frame5, side)
+            # The 5m trigger is refreshed independently on every scanner cycle
+            # throughout the full two-hour event window; 15m need not re-form.
+            t5 = candidate.get("trigger_5m")
             if not t5:
                 return None
             # Entry and zone eligibility use the fresh live Kraken ticker snapshot,
@@ -3168,12 +3223,12 @@ def tehran_now():
     return datetime.now(timezone.utc).astimezone(TEHRAN).strftime("%Y-%m-%d %H:%M:%S")
 
 
-async def refresh_signal_basket_triggers(session, sem, candidates, reserve_candidates):
+async def refresh_signal_basket_triggers(session, sem, candidates, reserve_candidates, state=None):
     """Refresh trigger states and diagnostics for every eligible Top-10 and reserve member."""
     basket = build_signal_basket(candidates, reserve_candidates)
     # The basket contains the original candidate dictionaries, so trigger status
     # updates are reflected in both source groups without copying or losing metadata.
-    await refresh_candidate_triggers(session, sem, basket)
+    await refresh_candidate_triggers(session, sem, basket, state=state)
     refresh_signal_basket_triggers._diagnostics = summarize_trigger_filter_diagnostics(basket)
     return candidates, reserve_candidates
 
@@ -3253,7 +3308,7 @@ async def main():
                 state, ranked_all, candidates
             )
             candidates, reserve_candidates = await refresh_signal_basket_triggers(
-                session, sem, candidates, reserve_candidates
+                session, sem, candidates, reserve_candidates, state=state
             )
             # Technical Rating is report-only. Recover blank TradingView fields from
             # closed Kraken candles before persisting the Top-10 and signal snapshots.
