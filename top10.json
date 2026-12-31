@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2026-12-31 19:27:55",
+  "updated_at_tehran": "2026-12-31 19:33:27",
   "count": 0,
   "candidates": [],
   "reserve_count": 0,
@@ -7,39 +7,39 @@
   "filter_diagnostics": {
     "BUY": {
       "logreg_direction": 74,
-      "rsi_position_aligned": 8,
-      "rsi_position_opposed": 66,
+      "rsi_position_aligned": 5,
+      "rsi_position_opposed": 69,
       "rsi_position_unknown": 0,
-      "rsi_cross_formed": 3,
-      "rsi_cross_not_formed": 71,
+      "rsi_cross_formed": 1,
+      "rsi_cross_not_formed": 73,
       "rsi_cross_unknown": 0,
-      "rsi_passed": 3,
+      "rsi_passed": 1,
       "macd_cross_formed": 0,
-      "macd_cross_not_formed": 3,
-      "macd_aligned": 3,
-      "macd_opposed": 0,
+      "macd_cross_not_formed": 1,
+      "macd_aligned": 0,
+      "macd_opposed": 1,
       "macd_unknown": 0,
-      "technical_rating_aligned": 30,
-      "technical_rating_opposed": 44,
+      "technical_rating_aligned": 15,
+      "technical_rating_opposed": 59,
       "technical_rating_unknown": 0,
-      "all_oscillator_filters_pass": 3
+      "all_oscillator_filters_pass": 0
     },
     "SELL": {
       "logreg_direction": 114,
-      "rsi_position_aligned": 87,
-      "rsi_position_opposed": 27,
+      "rsi_position_aligned": 94,
+      "rsi_position_opposed": 20,
       "rsi_position_unknown": 0,
       "rsi_cross_formed": 26,
       "rsi_cross_not_formed": 88,
       "rsi_cross_unknown": 0,
       "rsi_passed": 26,
-      "macd_cross_formed": 13,
-      "macd_cross_not_formed": 13,
+      "macd_cross_formed": 16,
+      "macd_cross_not_formed": 10,
       "macd_aligned": 26,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 70,
-      "technical_rating_opposed": 44,
+      "technical_rating_aligned": 94,
+      "technical_rating_opposed": 20,
       "technical_rating_unknown": 0,
       "all_oscillator_filters_pass": 26
     }
@@ -77,29 +77,29 @@
   "btc_context": {
     "btc_rsi_direction": "نزولی",
     "btc_rsi_relation": "RSI پایین‌تر از Signal",
-    "btc_rsi_value": 58.84616046454256,
-    "btc_rsi_signal": 65.22753141188502,
+    "btc_rsi_value": 41.86259569773451,
+    "btc_rsi_signal": 62.23324077379371,
     "btc_rsi_cross_time": "2026-12-31T06:00:00+00:00",
     "btc_rsi_cross_axis_position": "بالای محور میانی",
     "btc_rsi_cross_price": 50921.0,
-    "btc_rsi_cross_lr_mid": 49838.7073010787,
-    "btc_lr_mid": 50059.629216252644,
-    "btc_lr_slope_pct": 0.02854267391863008,
+    "btc_rsi_cross_lr_mid": 49838.70730107861,
+    "btc_lr_mid": 50074.155027782734,
+    "btc_lr_slope_pct": 0.028612730788757368,
     "btc_lr_slope_direction": "مثبت و رو به بالا",
-    "btc_last_close": 50683.0,
-    "btc_last_close_lr_mid": 50059.629216252644,
-    "btc_last_close_axis_position": "بالاتر از خط میانی",
-    "btc_macd_value": 519.1790906778187,
-    "btc_macd_signal": 591.0909856926106,
+    "btc_last_close": 49586.0,
+    "btc_last_close_lr_mid": 50074.155027782734,
+    "btc_last_close_axis_position": "پایین‌تر از خط میانی",
+    "btc_macd_value": 387.3121715096713,
+    "btc_macd_signal": 550.3352228603383,
     "btc_macd_relation": "MACD پایین‌تر از Signal",
-    "btc_macd_hist": -71.91189501479187,
-    "btc_macd_hist_slope": -31.085925397213373,
+    "btc_macd_hist": -163.02305135066695,
+    "btc_macd_hist_slope": -91.11115633414784,
     "btc_macd_zero_position": "منفی",
     "btc_technical_ratings_all": {
       "5m": "BEARISH",
       "15m": "BEARISH",
       "30m": "BEARISH",
-      "1h": "BULLISH",
+      "1h": "BEARISH",
       "4h": "BULLISH",
       "1d": "BULLISH"
     },
@@ -115,19 +115,6 @@
       "reason": "هیچ پنجره مجازی باز نیست",
       "history_24h": [
         {
-          "window_id": "2026-12-30T16:00:00+00:00",
-          "side": "SELL",
-          "cross_direction": "SELL",
-          "permitted_direction": "SELL",
-          "cross_time": "2026-12-30T16:00:00+00:00",
-          "started_at": "2026-12-30T16:00:00+00:00",
-          "ended_at": "2026-12-30T22:00:00+00:00",
-          "expires_at": "2026-12-30T23:00:00+00:00",
-          "cross_axis_position": "بالای RSI 50",
-          "status": "closed",
-          "close_reason": "تقاطع معکوس RSI؛ پنجره قبلی بسته شد"
-        },
-        {
           "window_id": "2026-12-31T07:00:00+00:00",
           "side": "SELL",
           "cross_direction": "SELL",
@@ -141,12 +128,12 @@
           "close_reason": "پایان اعتبار هفت‌ساعته"
         }
       ],
-      "btc_lr_mid_slope_pct": 0.02854267391863008,
+      "btc_lr_mid_slope_pct": 0.028612730788757368,
       "btc_technical_ratings_all": {
         "5m": "BEARISH",
         "15m": "BEARISH",
         "30m": "BEARISH",
-        "1h": "BULLISH",
+        "1h": "BEARISH",
         "4h": "BULLISH",
         "1d": "BULLISH"
       }
@@ -164,19 +151,6 @@
     "reason": "هیچ پنجره مجازی باز نیست",
     "history_24h": [
       {
-        "window_id": "2026-12-30T16:00:00+00:00",
-        "side": "SELL",
-        "cross_direction": "SELL",
-        "permitted_direction": "SELL",
-        "cross_time": "2026-12-30T16:00:00+00:00",
-        "started_at": "2026-12-30T16:00:00+00:00",
-        "ended_at": "2026-12-30T22:00:00+00:00",
-        "expires_at": "2026-12-30T23:00:00+00:00",
-        "cross_axis_position": "بالای RSI 50",
-        "status": "closed",
-        "close_reason": "تقاطع معکوس RSI؛ پنجره قبلی بسته شد"
-      },
-      {
         "window_id": "2026-12-31T07:00:00+00:00",
         "side": "SELL",
         "cross_direction": "SELL",
@@ -190,12 +164,12 @@
         "close_reason": "پایان اعتبار هفت‌ساعته"
       }
     ],
-    "btc_lr_mid_slope_pct": 0.02854267391863008,
+    "btc_lr_mid_slope_pct": 0.028612730788757368,
     "btc_technical_ratings_all": {
       "5m": "BEARISH",
       "15m": "BEARISH",
       "30m": "BEARISH",
-      "1h": "BULLISH",
+      "1h": "BEARISH",
       "4h": "BULLISH",
       "1d": "BULLISH"
     }
