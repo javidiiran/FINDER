@@ -2619,7 +2619,7 @@ def format_saved_signal(x, n=None, btc_fallback=None):
         f"صدور: {_display_number(x.get('price'), 8).rstrip('0').rstrip('.')} | "
         f"SL: {_display_number(x.get('stop_loss'), 8).rstrip('0').rstrip('.')} | "
         f"TP: {_display_number(x.get('tp_24h'), 10).rstrip('0').rstrip('.')} | "
-        + " | " + " | ".join(checkpoints)
+        + " | ".join(checkpoints)
         + f" | اولین برخورد: {_saved_first_touch(x)}"
     )
 
