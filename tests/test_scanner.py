@@ -2734,10 +2734,10 @@ class TechnicalRatingFallbackTests(unittest.TestCase):
                 "1h": "BULLISH", "4h": "BEARISH", "1d": "BULLISH",
             },
         })
-        self.assertIn(
-            "Technical Rating: 5m 🟢 15m 🔴 30m 🟡 1h 🟢 4h 🔴 1d 🟢",
-            report,
-        )
+        self.assertTrue(report.startswith("🟢 PF_TESTUSD"))
+        self.assertNotIn("Technical Rating", report)
+        self.assertNotIn("SL:", report)
+        self.assertNotIn("TP:", report)
 
 
 
