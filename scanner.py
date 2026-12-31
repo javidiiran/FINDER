@@ -1075,9 +1075,8 @@ async def refresh_candidate_triggers(session, sem, candidates, state=None):
                 current_t15 = status15["trigger"]
                 event_key = trigger_15m_event_key(candidate)
                 confirmed_at = events.get(event_key) if event_key else None
-                if confirmed_at and not trigger_15m_event_active(confirmed_at, now):
-                    events.pop(event_key, None)
-                    confirmed_at = None
+                # Keep an expired event as a tombstone for this setup so a
+                # still-visible 15m pattern cannot restart the two-hour clock.
                 if current_t15 and not confirmed_at:
                     confirmed_at = now.isoformat()
                     if event_key:
