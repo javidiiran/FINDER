@@ -2490,6 +2490,7 @@ def format_signal_message(entry, btc_context=None, now=None):
         if entry.get("zone_low") is not None and entry.get("zone_high") is not None
         else "باکس حمایت/مقاومت در دسترس نیست"
     )
+    price_text = _display_number(entry.get("price"), 8) if entry.get("price") is not None else "قیمت ورود ناموجود است"
     stop_text = _display_number(entry.get("stop_loss"), 8) if entry.get("stop_loss") is not None else entry.get("stop_status", "حد ضرر نامعتبر است")
     stop_distance_text = f"{float(entry['stop_distance_pct']):.3f}%" if entry.get("stop_distance_pct") is not None else "نامعتبر"
     leverage_text = f"{float(entry['leverage']):.2f}x" if entry.get("leverage") is not None else entry.get("leverage_status", "اهرم قابل محاسبه نیست")
@@ -2498,7 +2499,7 @@ def format_signal_message(entry, btc_context=None, now=None):
     return (
         f"{side_emoji} سیگنال خودکار\n"
         f"{rating_text} | {entry.get('symbol', '?')} | {_market_change_text(entry)} | ستاپ {side_label}\n"
-        f"قیمت ورود: {_display_number(entry.get('price'), 8)}\n"
+        f"قیمت ورود: {price_text}\\n"
         f"حد ضرر: {stop_text}\n"
         f"فاصله استاپ: {stop_distance_text}\n"
         f"اهرم محاسباتی: {leverage_text} (زیان مارجین در استاپ ≈ 30%)\n"
@@ -3252,10 +3253,15 @@ async def check_entry(session, sem, candidate, market_prices=None, market_window
             # Entry and zone eligibility use the fresh live Kraken ticker snapshot,
             # never the last completed 10m candle close.
             live_entry = (market_prices or {}).get(symbol)
-            if live_entry is None or not np.isfinite(float(live_entry)) or float(live_entry) <= 0:
-                logging.info("%s %s entry rejected: live market price unavailable", symbol, side)
-                return None
-            entry = float(live_entry)
+            try:
+                live_entry_value = float(live_entry)
+            except (TypeError, ValueError):
+                live_entry_value = float("nan")
+            if not np.isfinite(live_entry_value) or live_entry_value <= 0:
+                logging.info("%s %s signal continues with unavailable live entry price", symbol, side)
+                entry = None
+            else:
+                entry = live_entry_value
             # Box location is not a signal-time gate: stage one is unconditional
             # after Top-10 entry, and stage two already required a valid box return.
             if not candidate_signal_window_active(candidate, now):
