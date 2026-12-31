@@ -2807,3 +2807,45 @@ class PersistedFifteenMinuteEventTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.args[2] for call in fetch.await_args_list], ["15m"])
         five.assert_not_called()
 
+
+class PersistedFifteenMinuteWindowParityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_five_minute_keeps_running_after_live_15m_pattern_disappears(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        from scanner import refresh_candidate_triggers
+
+        old = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=3)
+        frame = pd.DataFrame(
+            {"close": [100.0, 100.0]},
+            index=pd.date_range(old, periods=2, freq="15min"),
+        )
+        fetch = AsyncMock(return_value=frame)
+        state = {}
+        candidate1 = {
+            "symbol": "PF_TEST", "side": "BUY", "setup_time": "setup-persisted"
+        }
+        candidate2 = dict(candidate1)
+        diag15_first = {"data_ok": True, "histogram_pass": True, "trigger": "15m-first-pass"}
+        diag15_second = {"data_ok": True, "histogram_pass": False, "trigger": None}
+        diag5 = {"data_ok": True, "histogram_pass": True, "trigger": "5m-pass"}
+
+        with patch("scanner.candles", fetch), patch(
+            "scanner.trigger_15m_filter_status",
+            side_effect=[diag15_first, diag15_second],
+        ), patch(
+            "scanner.trigger_5m_filter_status", return_value=diag5
+        ):
+            await refresh_candidate_triggers(
+                object(), asyncio.Semaphore(1), [candidate1], state=state
+            )
+            first_confirmation = candidate1["trigger_15m_confirmed_at"]
+            fetch.reset_mock()
+            await refresh_candidate_triggers(
+                object(), asyncio.Semaphore(1), [candidate2], state=state
+            )
+
+        self.assertTrue(first_confirmation)
+        self.assertEqual(candidate2["trigger_15m_confirmed_at"], first_confirmation)
+        self.assertTrue(candidate2["trigger_15m_pass"])
+        self.assertTrue(candidate2["trigger_5m_pass"])
+        self.assertIn("5m", [call.args[2] for call in fetch.await_args_list])
