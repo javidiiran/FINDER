@@ -1355,9 +1355,7 @@ def rsi_cross_axis_matches_side(item):
         return False
     if is_priority_48h_candidate(item):
         return True
-    rsi_ok = np.isfinite(rsi) and (
-        rsi < 50 if side == "BUY" else rsi > 50
-    )
+    rsi_ok = np.isfinite(rsi) and (rsi < 50 if side == "BUY" else rsi > 50)
     candle_ok = False
     try:
         latest_close = float(item["price"])
@@ -1366,9 +1364,7 @@ def rsi_cross_axis_matches_side(item):
             candle_ok = latest_close < latest_mid if side == "BUY" else latest_close > latest_mid
     except (KeyError, TypeError, ValueError):
         pass
-    return bool(rsi_ok or candle_ok) and (
-        slope > 0 if side == "BUY" else slope < 0
-    )
+    return bool(rsi_ok or candle_ok) and (slope > 0 if side == "BUY" else slope < 0)
 
 
 def macd_cross_matches_side(item):
