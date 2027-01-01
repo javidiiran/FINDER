@@ -390,7 +390,7 @@ def hourly_filter_diagnostic(d, technical_rating=None):
     # Require both relative positions inside the latest four CLOSED candles,
     # with the latest candle aligned to the LogReg direction. The transition
     # candle must also satisfy the existing LogReg-midline location rule.
-    cross_index = find_rsi_transition(d, side, allow_unconfirmed=True)
+    cross_index = find_rsi_transition(d, side)
     if cross_index is not None:
         result["rsi_cross"] = "formed"
         result["rsi_cross_time"] = d.index[cross_index].isoformat()
@@ -644,7 +644,7 @@ def _detect_priority_hourly_candidate(frame, d, side, priority_change_pct):
         d["macd_hist"].iloc[-2:].to_numpy(dtype=float), side
     ):
         return None
-    rsi_cross_index = find_rsi_transition(d, side)
+    rsi_cross_index = find_rsi_transition(d, side, allow_unconfirmed=True)
     if rsi_cross_index is None:
         return None
     zone = build_price_zone(frame, side, lr_mid)
