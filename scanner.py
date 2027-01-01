@@ -3750,17 +3750,23 @@ async def main():
             logging.info("BTC Technical Rating status=%s ticker=%s", btc_rating.get("status", "missing"), btc_rating.get("ticker", "missing"))
             btc_hourly = None
             btc_data = None
+            btc_frame = None
+            live_btc_rsi = None
             try:
                 btc_frame = await candles(session, 'PF_XBTUSD', '1h', LOOKBACK + 35)
                 btc_closed = closed_candles(btc_frame, 3600)
                 btc_data = indicators(btc_closed) if btc_closed is not None and len(btc_closed) >= LOOKBACK else None
+                live_btc_data = indicators(btc_frame) if btc_frame is not None and len(btc_frame) >= LOOKBACK else None
+                if live_btc_data is not None:
+                    candidate_live_rsi = float(live_btc_data['rsi'].iloc[-1])
+                    live_btc_rsi = candidate_live_rsi if np.isfinite(candidate_live_rsi) else None
                 btc_hourly = build_btc_signal_context(btc_data, ratings.get('PF_XBTUSD', {}))
             except Exception as exc:
                 logging.warning('BTC 1h signal context unavailable: %s', exc)
                 btc_hourly = build_btc_signal_context(None, ratings.get('PF_XBTUSD', {}))
             state["filter_diagnostics"] = {}
             market_window = update_market_window_history(
-                state, btc_data, ratings.get("PF_XBTUSD", {})
+                state, btc_data, ratings.get("PF_XBTUSD", {}), live_rsi=live_btc_rsi
             )
             if btc_data is None:
                 # A persisted window is not permission to trade while BTC 1h data
