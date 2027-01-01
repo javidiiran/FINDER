@@ -2569,7 +2569,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         self.assertFalse(window["open"])
         self.assertEqual(state.get("pending_market_window_events", []), [])
 
-    def test_invalid_opposite_cross_does_not_close_existing_window(self):
+    def test_invalid_opposite_cross_closes_window_without_opening_new_one(self):
         from scanner import update_market_window_history
         state = {"active_market_window": {
             "window_id": "old", "side": "BUY", "cross_direction": "BUY",
@@ -2581,10 +2581,10 @@ class MarketWindowLifecycleTests(unittest.TestCase):
             state, self._frame("SELL", False, False),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
-        self.assertTrue(window["open"])
-        self.assertEqual(window["side"], "BUY")
-        self.assertEqual(state["active_market_window"]["side"], "BUY")
-        self.assertEqual(state.get("pending_market_window_events", []), [])
+        self.assertFalse(window["open"])
+        self.assertIsNone(state.get("active_market_window"))
+        self.assertEqual(len(state["pending_market_window_events"]), 1)
+        self.assertEqual(state["pending_market_window_events"][0]["type"], "closed")
 
     def test_valid_opposite_cross_closes_existing_window_and_opens_new_direction(self):
         from scanner import update_market_window_history
