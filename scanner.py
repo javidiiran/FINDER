@@ -2784,29 +2784,52 @@ def _saved_signal_marker(signal):
 
 
 
+def _saved_touch_status_lines(signal):
+    """Show both pending exits, then only the first exit actually touched."""
+    sl_time = signal.get("stop_loss_touched_at_tehran")
+    tp_time = signal.get("take_profit_touched_at_tehran")
+    legacy = _saved_first_touch(signal)
+    touched = None
+    if sl_time and tp_time:
+        if str(sl_time) < str(tp_time):
+            touched = "SL"
+        elif str(tp_time) < str(sl_time):
+            touched = "TP"
+        elif "TP" in legacy:
+            touched = "TP"
+        else:
+            # The tracker checks SL before TP when both levels are crossed in one poll.
+            touched = "SL"
+    elif sl_time:
+        touched = "SL"
+    elif tp_time:
+        touched = "TP"
+    elif "SL" in legacy:
+        touched = "SL"
+    elif "TP" in legacy:
+        touched = "TP"
+
+    if touched == "SL":
+        stamp = sl_time or signal.get("first_touch_at_tehran") or "زمان نامشخص"
+        return [f"🟥 حد ضرر: لمس شد ({stamp})"]
+    if touched == "TP":
+        stamp = tp_time or signal.get("first_touch_at_tehran") or "زمان نامشخص"
+        return [f"🟩 حد سود: لمس شد ({stamp})"]
+    return ["🟥 حد ضرر: لمس نشده", "🟩 حد سود: لمس نشده"]
+
+
 def format_saved_signal(x, n=None, btc_fallback=None):
     """Render archived signal with each checkpoint and each exit outcome on its own line."""
     direction = "🟢" if x.get("side") == "BUY" else "🔴"
     symbol = x.get("symbol", "?")
     price = _display_number(x.get("price"), 10).rstrip("0").rstrip(".")
-    sl_time = x.get("stop_loss_touched_at_tehran")
-    tp_time = x.get("take_profit_touched_at_tehran")
-    legacy = _saved_first_touch(x)
-    sl_status = f"🟥 حد ضرر: لمس شد ({sl_time})" if sl_time else "🟥 حد ضرر: لمس نشده"
-    tp_status = f"🟩 حد سود: لمس شد ({tp_time})" if tp_time else "🟩 حد سود: لمس نشده"
-    if not sl_time and not tp_time and legacy != "⏳ هنوز هیچ‌کدام لمس نشده":
-        if "SL" in legacy:
-            sl_status = f"🟥 حد ضرر: لمس شد ({x.get('first_touch_at_tehran') or 'زمان نامشخص'})"
-        elif "TP" in legacy:
-            tp_status = f"🟩 حد سود: لمس شد ({x.get('first_touch_at_tehran') or 'زمان نامشخص'})"
     return "\n".join([
         f"{direction} {symbol}",
         f"ورود: {price}",
         _saved_movement_text(x, 6),
         _saved_movement_text(x, 12),
         _saved_movement_text(x, 24),
-        sl_status,
-        tp_status,
+        *_saved_touch_status_lines(x),
     ])
 async def send_saved_signals(session, state):
     saved = [item for item in state.get("saved_signals", []) if isinstance(item, dict)]
