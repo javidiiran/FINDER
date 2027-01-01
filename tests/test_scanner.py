@@ -2519,27 +2519,25 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         self.assertEqual(len(window["history_24h"]), 1)
         self.assertEqual(state["pending_market_window_events"][0]["type"], "opened")
 
-    def test_price_candle_position_never_blocks_a_valid_buy_cross(self):
+    def test_buy_cross_is_rejected_when_price_at_cross_is_above_logreg_mid(self):
         from scanner import update_market_window_history
         state = {}
         window = update_market_window_history(
             state, self._frame("BUY", True, False),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
-        self.assertTrue(window["open"])
-        self.assertEqual(window["side"], "BUY")
-        self.assertEqual(window["cross_axis_position"], "زیر RSI 50")
+        self.assertFalse(window["open"])
+        self.assertEqual(window["history_24h"], [])
 
-    def test_price_candle_position_never_blocks_a_valid_sell_cross(self):
+    def test_sell_cross_is_rejected_when_price_at_cross_is_below_logreg_mid(self):
         from scanner import update_market_window_history
         state = {}
         window = update_market_window_history(
             state, self._frame("SELL", True, False),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
-        self.assertTrue(window["open"])
-        self.assertEqual(window["side"], "SELL")
-        self.assertEqual(window["cross_axis_position"], "بالای RSI 50")
+        self.assertFalse(window["open"])
+        self.assertEqual(window["history_24h"], [])
 
     def test_buy_cross_at_or_above_rsi_50_does_not_open_window(self):
         from scanner import update_market_window_history
@@ -2571,7 +2569,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         self.assertFalse(window["open"])
         self.assertEqual(state.get("pending_market_window_events", []), [])
 
-    def test_wrong_side_opposite_cross_only_closes_existing_window(self):
+    def test_invalid_opposite_cross_does_not_close_existing_window(self):
         from scanner import update_market_window_history
         state = {"active_market_window": {
             "window_id": "old", "side": "BUY", "cross_direction": "BUY",
@@ -2583,9 +2581,27 @@ class MarketWindowLifecycleTests(unittest.TestCase):
             state, self._frame("SELL", False, False),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
-        self.assertFalse(window["open"])
-        self.assertIsNone(state["active_market_window"])
-        self.assertEqual(state["pending_market_window_events"][-1]["type"], "closed")
+        self.assertTrue(window["open"])
+        self.assertEqual(window["side"], "BUY")
+        self.assertEqual(state["active_market_window"]["side"], "BUY")
+        self.assertEqual(state.get("pending_market_window_events", []), [])
+
+    def test_valid_opposite_cross_closes_existing_window_and_opens_new_direction(self):
+        from scanner import update_market_window_history
+        state = {"active_market_window": {
+            "window_id": "old", "side": "BUY", "cross_direction": "BUY",
+            "permitted_direction": "BUY", "started_at": "2026-12-29T00:00:00+00:00",
+            "cross_time": "2026-12-29T00:00:00+00:00",
+            "expires_at": "2026-12-29T07:00:00+00:00", "status": "open",
+        }, "last_market_cross_id": "2026-12-29T01:00:00+00:00"}
+        window = update_market_window_history(
+            state, self._frame("SELL", True, True),
+            now=pd.Timestamp("2026-12-29T04:01:00Z")
+        )
+        self.assertTrue(window["open"])
+        self.assertEqual(window["side"], "SELL")
+        self.assertEqual(state["pending_market_window_events"][0]["type"], "closed")
+        self.assertEqual(state["pending_market_window_events"][1]["type"], "opened")
 
     def test_expiry_closes_and_records_end_time(self):
         from scanner import update_market_window_history
@@ -3187,7 +3203,7 @@ class OrAxisConfirmationTests(unittest.TestCase):
             "price": 101.0, "lr_mid": 100.0,
         }))
 
-    def test_btc_buy_window_opens_when_latest_candle_is_below_logreg_even_if_cross_rsi_is_above_50(self):
+    def test_btc_buy_window_rejects_cross_when_rsi_is_above_50_even_if_last_close_is_below_mid(self):
         from scanner import evaluate_btc_market_window, update_market_window_history
         index = pd.date_range("2027-01-01T00:00:00Z", periods=4, freq="1h")
         d = pd.DataFrame({
@@ -3198,13 +3214,13 @@ class OrAxisConfirmationTests(unittest.TestCase):
         }, index=index)
         now = index[-1] + pd.Timedelta(minutes=1)
         window = evaluate_btc_market_window(d, now=now)
-        self.assertTrue(window["open"])
-        self.assertEqual(window["side"], "BUY")
+        self.assertFalse(window["open"])
+        self.assertEqual(window["side"], None)
         state = {}
         update_market_window_history(state, d, now=now)
-        self.assertEqual(state["active_market_window"]["side"], "BUY")
+        self.assertIsNone(state.get("active_market_window"))
 
-    def test_btc_sell_window_opens_when_latest_candle_is_above_logreg_even_if_cross_rsi_is_below_50(self):
+    def test_btc_sell_window_rejects_cross_when_rsi_is_below_50_even_if_last_close_is_above_mid(self):
         from scanner import evaluate_btc_market_window
         index = pd.date_range("2027-01-01T00:00:00Z", periods=4, freq="1h")
         d = pd.DataFrame({
@@ -3214,5 +3230,5 @@ class OrAxisConfirmationTests(unittest.TestCase):
             "lr_mid": [100.0] * 4,
         }, index=index)
         window = evaluate_btc_market_window(d, now=index[-1] + pd.Timedelta(minutes=1))
-        self.assertTrue(window["open"])
-        self.assertEqual(window["side"], "SELL")
+        self.assertFalse(window["open"])
+        self.assertIsNone(window["side"])
