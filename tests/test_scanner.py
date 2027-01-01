@@ -2622,21 +2622,45 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         self.assertEqual(state["pending_market_window_events"][0]["type"], "closed")
         self.assertEqual(state["pending_market_window_events"][1]["type"], "opened")
 
-    def test_expiry_closes_and_records_end_time(self):
+    def test_after_seven_hours_closed_rsi_is_checked_then_live_rsi_closes_immediately(self):
         from scanner import update_market_window_history
+        frame = self._frame("BUY", True, True).copy()
+        frame.iloc[-1, frame.columns.get_loc("rsi")] = 51.5
         state = {"active_market_window": {
-            "window_id": "old", "side": "BUY", "cross_direction": "BUY",
-            "permitted_direction": "BUY", "started_at": "2026-12-29T00:00:00+00:00",
-            "cross_time": "2026-12-29T00:00:00+00:00",
-            "expires_at": "2026-12-29T07:00:00+00:00", "status": "open",
-        }, "last_market_cross_id": "2026-12-29T00:00:00+00:00"}
+            "window_id": "2026-12-29T03:00:00+00:00", "side": "BUY",
+            "cross_direction": "BUY", "permitted_direction": "BUY",
+            "started_at": "2026-12-29T03:00:00+00:00",
+            "cross_time": "2026-12-29T03:00:00+00:00",
+            "expires_at": "2026-12-29T10:00:00+00:00", "status": "open",
+        }, "last_market_cross_id": "2026-12-29T03:00:00+00:00"}
+        first = update_market_window_history(
+            state, frame, live_rsi=51.8, now=pd.Timestamp("2026-12-29T11:01:00Z")
+        )
+        self.assertTrue(first["open"])
+        self.assertTrue(first["rsi_guard_active"])
+        self.assertEqual(first["rsi_guard_closed_value"], 51.5)
+        second = update_market_window_history(
+            state, frame, live_rsi=52.01, now=pd.Timestamp("2026-12-29T11:02:00Z")
+        )
+        self.assertFalse(second["open"])
+        self.assertEqual(state["pending_market_window_events"][-1]["window"]["close_reason"],
+                         "عبور لحظه‌ای RSI بیت‌کوین از حد مجاز پس از هفت ساعت (RSI=52.01)")
+
+    def test_after_seven_hours_closed_candle_beyond_limit_closes_window(self):
+        from scanner import update_market_window_history
+        frame = self._frame("BUY", True, True)
+        state = {"active_market_window": {
+            "window_id": "2026-12-29T03:00:00+00:00", "side": "BUY",
+            "cross_direction": "BUY", "permitted_direction": "BUY",
+            "started_at": "2026-12-29T03:00:00+00:00",
+            "cross_time": "2026-12-29T03:00:00+00:00",
+            "expires_at": "2026-12-29T10:00:00+00:00", "status": "open",
+        }, "last_market_cross_id": "2026-12-29T03:00:00+00:00"}
         window = update_market_window_history(
-            state, self._frame("BUY", True, False),
-            now=pd.Timestamp("2026-12-29T10:01:00Z")
+            state, frame, live_rsi=51.0, now=pd.Timestamp("2026-12-29T11:01:00Z")
         )
         self.assertFalse(window["open"])
-        self.assertEqual(state["pending_market_window_events"][-1]["window"]["ended_at"],
-                         "2026-12-29T07:00:00+00:00")
+        self.assertIn("آخرین کندل بسته‌شده", state["pending_market_window_events"][-1]["window"]["close_reason"])
 
     def test_report_contains_24h_history_and_btc_indicators(self):
         from scanner import format_market_window_report
