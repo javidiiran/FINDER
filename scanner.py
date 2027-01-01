@@ -2230,11 +2230,11 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
                 else "بالای RSI 50" if rsi_at_cross > 50
                 else "روی RSI 50"
             )
-            # An opposite crossover closes the current BTC window only when
-            # that opposite crossover itself passes BOTH BTC confirmation rules.
-            if axis_ok and active and active.get("side") != cross_side:
+            # Every opposite RSI crossover closes the active BTC window,
+            # regardless of whether the new crossover passes the opening gate.
+            if active and active.get("side") != cross_side:
                 active["ended_at"] = cross_id
-                active["close_reason"] = "تقاطع معکوس معتبر RSI و قیمت نسبت به محور LogReg؛ پنجره قبلی بسته شد"
+                active["close_reason"] = "تقاطع معکوس RSI؛ پنجره قبلی بدون توجه به شرایط بازشدن بسته شد"
                 active["status"] = "closed"
                 store_history(active)
                 pending.append({"type": "closed", "window": dict(active)})
