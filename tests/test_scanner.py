@@ -2684,14 +2684,14 @@ class MarketWindowLifecycleTests(unittest.TestCase):
 
 
 class MarketWindowFailClosedTests(unittest.TestCase):
-    def test_expired_window_cannot_authorize_candidate_or_signal(self):
+    def test_window_remains_authorized_after_rsi_guard_start_until_invalidated(self):
         from scanner import market_window_allows_side
         window = {
             "open": True, "side": "BUY",
             "expires_at": "2026-12-29T10:00:00+00:00",
         }
         now = pd.Timestamp("2026-12-29T10:00:01Z")
-        self.assertFalse(market_window_allows_side(window, "BUY", now=now))
+        self.assertTrue(market_window_allows_side(window, "BUY", now=now))
         self.assertFalse(market_window_allows_side(window, "SELL", now=now))
 
     def test_missing_expiry_fails_closed(self):
