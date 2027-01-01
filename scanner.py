@@ -666,24 +666,23 @@ def _detect_priority_hourly_candidate(frame, d, side, priority_change_pct):
     return candidate if candidate_report_eligible(candidate) else None
 
 
-def detect_hourly(frame, calculated=None, priority_side=None, priority_change_pct=None):
-    """Detect the normal LogReg-aligned setup, or a >10% mover in its own direction."""
+def detect_hourly(frame, calculated=None, priority_side=None, priority_change_pct=None, priority_moves=None):
+    """Detect the normal LogReg-aligned setup, or either qualifying >10% mover direction."""
     if len(frame) < LOOKBACK + RSI_LENGTH + RSI_SIGNAL_LENGTH + 5:
         return None
     d = calculated if calculated is not None else indicators(frame)
     if d is None or len(d) < 4:
         return None
-    if priority_side in ("BUY", "SELL") and priority_change_pct is not None:
-        priority_candidate = _detect_priority_hourly_candidate(
-            frame, d, priority_side, priority_change_pct
-        )
+    options = priority_moves
+    if options is None and priority_side in ("BUY", "SELL") and priority_change_pct is not None:
+        options = [(priority_side, priority_change_pct)]
+    for side, change_pct in (options or []):
+        priority_candidate = _detect_priority_hourly_candidate(frame, d, side, change_pct)
         if priority_candidate is not None:
             return priority_candidate
 
     diag = hourly_filter_diagnostic(d)
-    if diag["side"] is None:
-        return None
-    if diag["rsi_position"] != "aligned" or diag["rsi_cross"] != "formed":
+    if diag["side"] is None or diag["rsi_position"] != "aligned" or diag["rsi_cross"] != "formed":
         return None
     if diag["macd_position"] != "aligned":
         return None
@@ -692,29 +691,22 @@ def detect_hourly(frame, calculated=None, priority_side=None, priority_change_pc
     if slope == 0:
         return None
     side = "BUY" if slope > 0 else "SELL"
-    macd_value = float(d.macd.iloc[last])
-    macd_signal = float(d.macd_sig.iloc[last])
     rsi_cross = find_rsi_transition(d, side)
     if rsi_cross is None:
         return None
     zone = build_price_zone(frame, side, float(d.lr_mid.iloc[last])) or {}
-    rsi_cross_time = d.index[rsi_cross].isoformat()
-    cross_snapshot = rsi_cross_axis_snapshot(d, rsi_cross)
+    cross_time = d.index[rsi_cross].isoformat()
     return {
-        "side": side, "rank_score": abs(slope),
-        "rsi_cross": rsi_cross_time, **cross_snapshot,
-        "macd_value": macd_value, "macd_signal": macd_signal,
-        "macd_hist": float(d.macd_hist.iloc[last]),
-        "macd_hist_previous": float(d.macd_hist.iloc[last - 1]),
+        "side": side, "rank_score": abs(slope), "rsi_cross": cross_time,
+        **rsi_cross_axis_snapshot(d, rsi_cross),
+        "macd_value": float(d.macd.iloc[last]), "macd_signal": float(d.macd_sig.iloc[last]),
+        "macd_hist": float(d.macd_hist.iloc[last]), "macd_hist_previous": float(d.macd_hist.iloc[last - 1]),
         "macd_hist_slope": float(d.macd_hist_slope.iloc[last]),
         "macd_setup_hist_slope": float(d.macd_hist_slope.iloc[last]),
-        "macd_cross": diag["macd_cross_time"],
-        "macd_cross_value": diag["macd_cross_value"],
-        "macd_cross_signal": diag["macd_cross_signal"],
-        "macd_cross_zero_position": diag["macd_cross_zero_position"],
+        "macd_cross": diag["macd_cross_time"], "macd_cross_value": diag["macd_cross_value"],
+        "macd_cross_signal": diag["macd_cross_signal"], "macd_cross_zero_position": diag["macd_cross_zero_position"],
         "macd_direction": side, "hour_candle": d.index[last].isoformat(),
-        "setup_time": rsi_cross_time, "price": float(d.close.iloc[last]),
-        "lr_mid": float(d.lr_mid.iloc[last]),
+        "setup_time": cross_time, "price": float(d.close.iloc[last]), "lr_mid": float(d.lr_mid.iloc[last]),
         "lr_slope_log": float(np.log1p(slope / 100.0)), **zone,
     }
 
@@ -2107,6 +2099,13 @@ def _priority_48h_move_for_side(side, changes):
     return None
 
 
+def _priority_48h_candidates(changes):
+    """Return every qualifying direction, strongest absolute move first."""
+    choices = [(side, _priority_48h_move_for_side(side, changes)) for side in ("BUY", "SELL")]
+    choices = [(side, value) for side, value in choices if value is not None]
+    return sorted(choices, key=lambda item: abs(item[1]), reverse=True)
+
+
 def _priority_48h_side(changes):
     """Choose the direction with the largest qualifying absolute 24h move in the last 48h."""
     choices = [
@@ -3379,11 +3378,8 @@ async def scan_hourly_symbol(session, sem, symbol, state, market_prices=None, te
                     prior.update(refreshed_zone)
                     prior["box_created_at"] = refreshed_zone["zone_created_at"]
             market_changes = _market_change_fields(closed)
-            priority_side, priority_change_pct = _priority_48h_side(market_changes)
-            detected = detect_hourly(
-                closed, d, priority_side=priority_side,
-                priority_change_pct=priority_change_pct,
-            )
+            priority_moves = _priority_48h_candidates(market_changes)
+            detected = detect_hourly(closed, d, priority_moves=priority_moves)
             prior_side = detected.get("side") if detected else (
                 prior.get("side") if isinstance(prior, dict) else None
             )
