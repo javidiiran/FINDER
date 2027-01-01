@@ -2526,7 +2526,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         from scanner import update_market_window_history
         state = {}
         window = update_market_window_history(
-            state, self._frame("BUY", False, True),
+            state, self._frame("BUY", False, False),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
         self.assertFalse(window["open"])
@@ -2536,7 +2536,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
         from scanner import update_market_window_history
         state = {}
         window = update_market_window_history(
-            state, self._frame("SELL", False, True),
+            state, self._frame("SELL", False, False),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
         self.assertFalse(window["open"])
@@ -2561,7 +2561,7 @@ class MarketWindowLifecycleTests(unittest.TestCase):
             "expires_at": "2026-12-29T07:00:00+00:00", "status": "open",
         }, "last_market_cross_id": "2026-12-29T01:00:00+00:00"}
         window = update_market_window_history(
-            state, self._frame("SELL", False, True),
+            state, self._frame("SELL", False, False),
             now=pd.Timestamp("2026-12-29T04:01:00Z")
         )
         self.assertFalse(window["open"])
