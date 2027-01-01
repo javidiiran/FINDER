@@ -2243,9 +2243,15 @@ def evaluate_btc_market_window(d, now=None):
 
 
 def market_window_allows_side(window, side, now=None):
-    """Allow the active direction until an opposite cross or post-seven-hour RSI invalidation."""
-    return bool(isinstance(window, dict) and window.get("open") is True
-                and window.get("side") == side and side in ("BUY", "SELL"))
+    """Validate an active window; expires_at is the RSI-guard start, not a hard expiry."""
+    if not (isinstance(window, dict) and window.get("open") is True
+            and window.get("side") == side and side in ("BUY", "SELL")):
+        return False
+    try:
+        guard_starts = pd.Timestamp(window["expires_at"])
+        return not pd.isna(guard_starts)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def update_market_window_history(state, d, technical_rating=None, live_rsi=None, now=None):
