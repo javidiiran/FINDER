@@ -2423,12 +2423,16 @@ def format_market_window_report(window):
         lines.append("در ۲۴ ساعت گذشته پنجره‌ای ثبت نشده است.")
     for i, item in enumerate(history, 1):
         status = "باز" if item.get("status") == "open" else "بسته"
+        end_label = (
+            f"شروع پایش RSI: {market_window_time(item.get('expires_at'))}"
+            if item.get("status") == "open" and item.get("expires_at")
+            else f"پایان: {market_window_time(item.get('ended_at')) if item.get('ended_at') else 'نامشخص'}"
+        )
         lines.append(
             f"{i}. جهت تقاطع: {item.get('cross_direction', item.get('side', 'نامشخص'))} | "
             f"جهت مجاز: {item.get('permitted_direction', 'هیچ‌کدام')} | {status}\n"
             f"شروع: {market_window_time(item.get('started_at') or item.get('cross_time'))} | "
-            f"پایان: {market_window_time(item.get('ended_at') or item.get('expires_at')) if (item.get('ended_at') or item.get('expires_at')) else 'نامشخص'} | "
-            f"علت پایان: {item.get('close_reason') or '—'}"
+            f"{end_label} | علت پایان: {item.get('close_reason') or '—'}"
         )
     lines.append(f"علت وضعیت فعلی: {window.get('reason', 'نامشخص')}")
     return "\n".join(lines)
