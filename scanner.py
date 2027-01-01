@@ -2027,7 +2027,7 @@ def btc_alignment_marker(side, btc_context=None, signal=None):
     try:
         slope = float(raw_slope)
     except (TypeError, ValueError, OverflowError):
-        return ""
+        return "🟢 " if side == "BUY" else "🔴 " if side == "SELL" else ""
     if not np.isfinite(slope) or slope == 0:
         return "🟢 " if side == "BUY" else "🔴 " if side == "SELL" else ""
     if side == "BUY":
@@ -3132,6 +3132,7 @@ async def send_saved_signals(session, state):
 
 def format_candidate_detail(candidate, snapshot):
     side = "BUY" if candidate.get("side") == "BUY" else "SELL"
+    aligned = btc_alignment_marker(candidate.get("side"), snapshot.get("btc_context") or {}, candidate)
     aligned = btc_alignment_marker(candidate.get("side"), snapshot.get("btc_context") or {}, candidate)
     low, high = candidate.get("zone_low"), candidate.get("zone_high")
     zone = f"{float(low):.8g} تا {float(high):.8g}" if low is not None and high is not None else "باکس حمایت/مقاومت در دسترس نیست"
