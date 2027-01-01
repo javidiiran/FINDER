@@ -3290,3 +3290,37 @@ class OrAxisConfirmationTests(unittest.TestCase):
         window = evaluate_btc_market_window(d, now=index[-1] + pd.Timedelta(minutes=1))
         self.assertFalse(window["open"])
         self.assertIsNone(window["side"])
+
+
+class SignalArchiveDisplayTests(unittest.TestCase):
+    def test_btc_alignment_marker_uses_signal_direction_and_btc_logreg_slope(self):
+        from scanner import btc_alignment_marker
+        self.assertEqual(btc_alignment_marker("BUY", {"btc_lr_slope_pct": 0.2}), "🟢🟢 ")
+        self.assertEqual(btc_alignment_marker("SELL", {"btc_lr_slope_pct": -0.2}), "🔴🔴 ")
+        self.assertEqual(btc_alignment_marker("BUY", {"btc_lr_slope_pct": -0.2}), "")
+        self.assertEqual(btc_alignment_marker("SELL", {"btc_lr_slope_pct": 0.2}), "")
+        self.assertEqual(btc_alignment_marker("BUY", {"btc_lr_slope_pct": 0.0}), "")
+
+    def test_saved_signal_uses_historical_btc_slope_and_shows_saved_score_and_fatigue(self):
+        from scanner import format_saved_signal
+        saved = {
+            "symbol": "PF_TEST", "side": "BUY", "price": 100.0,
+            "average_score": 81.25, "hourly_fatigue_score": 22.0,
+            "hourly_fatigue_status": "healthy",
+            "btc_context": {"btc_lr_slope_pct": 0.3},
+        }
+        rendered = format_saved_signal(saved)
+        self.assertIn("🟢🟢 PF_TEST", rendered)
+        self.assertIn("امتیاز: 81.2/100", rendered)
+        self.assertIn("خستگی 1h: 22.0/100 (healthy)", rendered)
+
+    def test_saved_signal_does_not_use_opposite_or_current_btc_slope(self):
+        from scanner import format_saved_signal
+        saved = {
+            "symbol": "PF_TEST", "side": "BUY", "price": 100.0,
+            "btc_context": {"btc_lr_slope_pct": -0.3},
+            "btc_lr_slope_pct_at_signal": -0.3,
+        }
+        rendered = format_saved_signal(saved, btc_fallback={"btc_lr_slope_pct": 0.3})
+        self.assertNotIn("🟢🟢 PF_TEST", rendered)
+        self.assertNotIn("🔴🔴 PF_TEST", rendered)
