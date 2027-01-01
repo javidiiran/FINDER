@@ -2180,8 +2180,19 @@ def btc_rsi_cross_confirms_side(d, index, side, snapshot=None):
     return rsi > 50 and price > mid
 
 
+def btc_rsi_threshold_breached(side, value):
+    """Return whether BTC RSI has crossed the post-seven-hour invalidation level."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return False
+    if not np.isfinite(value):
+        return False
+    return value > 52.0 if side == "BUY" else value < 48.0 if side == "SELL" else False
+
+
 def evaluate_btc_market_window(d, now=None):
-    """Authorize a seven-hour BTC window only when both crossover RSI and crossover price/LogReg align."""
+    """Validate the permitted BTC crossover; seven hours activates RSI invalidation, not expiry."""
     closed = {"open": False, "side": None, "cross_time": None, "expires_at": None,
               "remaining_minutes": 0.0, "age_hours": None,
               "cross_axis_position": "نامشخص", "rsi_at_cross": None,
@@ -2214,36 +2225,30 @@ def evaluate_btc_market_window(d, now=None):
             else "بالای RSI 50" if rsi_at_cross > 50
             else "روی RSI 50"
         )
-        expires = cross_at + pd.Timedelta(hours=7)
-        base = {"side": side, "cross_time": cross_at.isoformat(), "expires_at": expires.isoformat(),
-                "age_hours": age_hours, "remaining_minutes": max(0.0, (expires-current_time).total_seconds()/60.0),
+        guard_starts = cross_at + pd.Timedelta(hours=7)
+        base = {"side": side, "cross_time": cross_at.isoformat(), "expires_at": guard_starts.isoformat(),
+                "age_hours": age_hours, "remaining_minutes": max(0.0, (guard_starts-current_time).total_seconds()/60.0),
                 "cross_axis_position": axis_position, **evidence}
-        if age_hours > 7.0:
-            return {**closed, **base, "side": None, "reason": "مهلت هفت‌ساعته تقاطع پایان یافته است"}
         if not axis_ok:
             return {**closed, **base, "side": None,
                     "reason": "برای پنجره بیت‌کوین، هم RSI لحظه تقاطع و هم قیمت همان لحظه نسبت به محور میانی LogReg باید هم‌جهت باشند"}
-        return {**closed, **base, "open": True, "side": side, "reason": "هر دو شرط RSI و موقعیت قیمت در لحظه تقاطع تأیید شدند"}
+        if age_hours >= 7.0:
+            closed_rsi = float(d.iloc[-1]["rsi"])
+            if btc_rsi_threshold_breached(side, closed_rsi):
+                return {**closed, **base, "side": None, "reason": "RSI آخرین کندل بسته‌شده پس از هفت ساعت از حد مجاز عبور کرده است"}
+        return {**closed, **base, "open": True, "side": side,
+                "reason": "پنجره معتبر است؛ پس از هفت ساعت شرط RSI فعال می‌شود"}
     except (KeyError, TypeError, ValueError, IndexError):
         return {**closed, "reason": "اطلاعات RSI یا قیمت بیت‌کوین در لحظه تقاطع ناقص است"}
 
 
 def market_window_allows_side(window, side, now=None):
-    """Fail closed for stale, expired, malformed, or unavailable market windows."""
-    if not (isinstance(window, dict) and window.get("open") is True
-            and window.get("side") == side and side in ("BUY", "SELL")):
-        return False
-    try:
-        expires = pd.Timestamp(window["expires_at"])
-        expires = expires.tz_localize("UTC") if expires.tzinfo is None else expires.tz_convert("UTC")
-        current = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
-        current = current.tz_localize("UTC") if current.tzinfo is None else current.tz_convert("UTC")
-        return current < expires
-    except (KeyError, TypeError, ValueError):
-        return False
+    """Allow the active direction until an opposite cross or post-seven-hour RSI invalidation."""
+    return bool(isinstance(window, dict) and window.get("open") is True
+                and window.get("side") == side and side in ("BUY", "SELL"))
 
 
-def update_market_window_history(state, d, technical_rating=None, now=None):
+def update_market_window_history(state, d, technical_rating=None, live_rsi=None, now=None):
     """Persist BTC window lifecycle events; invalid-side crosses may only close an opposite window."""
     now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
@@ -2287,18 +2292,13 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
                 state["active_market_window"] = None
                 active = None
             within_window_lifetime = now < cross_at + pd.Timedelta(hours=7)
-            if axis_ok and within_window_lifetime:
-                if active:
-                    active["ended_at"] = cross_id
-                    active["close_reason"] = "تقاطع جدید هم‌جهت؛ شروع بازه هفت‌ساعته جدید"
-                    active["status"] = "closed"
-                    store_history(active)
-                    pending.append({"type": "closed", "window": dict(active)})
-                expires = cross_at + pd.Timedelta(hours=7)
+            if axis_ok and within_window_lifetime and active is None:
+                guard_starts = cross_at + pd.Timedelta(hours=7)
                 active = {
                     "window_id": cross_id, "side": cross_side, "cross_direction": cross_side,
                     "permitted_direction": cross_side, "cross_time": cross_id,
-                    "started_at": cross_id, "ended_at": None, "expires_at": expires.isoformat(),
+                    "started_at": cross_id, "ended_at": None, "expires_at": guard_starts.isoformat(),
+                    "rsi_guard_active": False, "rsi_guard_checked_closed_at": None,
                     "cross_axis_position": axis_position,
                     "rsi_at_cross": rsi_at_cross,
                     "price_at_cross": cross_snapshot.get("price_at_cross"),
@@ -2311,10 +2311,33 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
                 pending.append({"type": "opened", "window": dict(active)})
     active = state.get("active_market_window")
     if active:
-        expiry = pd.Timestamp(active["expires_at"])
-        if now >= expiry:
-            active["ended_at"] = expiry.isoformat()
-            active["close_reason"] = "پایان اعتبار هفت‌ساعته"
+        guard_starts = pd.Timestamp(active["expires_at"])
+        guard_starts = guard_starts.tz_localize("UTC") if guard_starts.tzinfo is None else guard_starts.tz_convert("UTC")
+        if now >= guard_starts and not active.get("rsi_guard_active"):
+            try:
+                closed_rsi = float(d.iloc[-1]["rsi"])
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+                closed_rsi = float("nan")
+            active["rsi_guard_active"] = True
+            active["rsi_guard_checked_closed_at"] = (
+                pd.Timestamp(d.index[-1]).isoformat() if d is not None and not d.empty else None
+            )
+            active["rsi_guard_closed_value"] = closed_rsi if np.isfinite(closed_rsi) else None
+            if btc_rsi_threshold_breached(active.get("side"), closed_rsi):
+                active["ended_at"] = now.isoformat()
+                active["close_reason"] = "RSI آخرین کندل بسته‌شده پس از هفت ساعت از حد مجاز عبور کرد"
+                active["status"] = "closed"
+                store_history(active)
+                pending.append({"type": "closed", "window": dict(active)})
+                state["active_market_window"] = None
+                active = None
+        if active and active.get("rsi_guard_active") and btc_rsi_threshold_breached(active.get("side"), live_rsi):
+            active["ended_at"] = now.isoformat()
+            active["close_reason"] = (
+                f"عبور لحظه‌ای RSI بیت‌کوین از حد مجاز پس از هفت ساعت "
+                f"(RSI={float(live_rsi):.2f})"
+            )
+            active["rsi_guard_live_value"] = float(live_rsi)
             active["status"] = "closed"
             store_history(active)
             pending.append({"type": "closed", "window": dict(active)})
@@ -2346,10 +2369,10 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
         "open": bool(active), "side": active.get("side") if active else None,
         "cross_time": active.get("cross_time") if active else None,
         "started_at": active.get("started_at") if active else None,
-        "expires_at": active.get("expires_at") if active else None,
+        "expires_at": active.get("expires_at") if active else None,\n        "rsi_guard_active": bool(active.get("rsi_guard_active")) if active else False,\n        "rsi_guard_closed_value": active.get("rsi_guard_closed_value") if active else None,
         "remaining_minutes": remaining, "age_hours": age,
         "cross_axis_position": active.get("cross_axis_position") if active else "نامشخص",
-        "reason": "پنجره هفت‌ساعته معتبر است" if active else "هیچ پنجره مجازی باز نیست",
+        "reason": ("پنجره باز است؛ پایش RSI پس از هفت ساعت فعال شده" if active and active.get("rsi_guard_active") else "پنجره باز است؛ فقط تقاطع معکوس آن را می‌بندد" if active else "هیچ پنجره مجازی باز نیست"),
         "history_24h": [dict(x) for x in history],
         "btc_lr_mid_slope_pct": slope,
         "btc_technical_ratings_all": dict(ratings),
@@ -2387,7 +2410,7 @@ def format_market_window_report(window):
         label,
         f"جهت مجاز فعلی: {window.get('side') or 'هیچ‌کدام'}",
         f"شروع پنجره فعلی: {market_window_time(window.get('started_at')) if window.get('started_at') else 'ندارد'}",
-        f"پایان اعتبار پنجره فعلی: {market_window_time(window.get('expires_at')) if window.get('expires_at') else 'ندارد'}",
+        f"شروع بررسی RSI پس از هفت ساعت: {market_window_time(window.get('expires_at')) if window.get('expires_at') else 'ندارد'}",
         f"شیب محور میانی LogReg بیت‌کوین: {slope_text}",
         f"Technical Rating بیت‌کوین | 5m، 15m، 30m، 1h، 4h، 1d: {rating_line}",
         "",
@@ -3776,7 +3799,7 @@ async def main():
                 if market_window.get("open"):
                     market_window = {
                         **market_window, "open": False, "side": None,
-                        "reason": "مهلت هفت‌ساعته پنجره پایان یافته است",
+                        "reason": "پنجره به‌دلیل نامعتبر شدن شرایط بسته شده است",
                     }
                     if btc_hourly is not None:
                         btc_hourly["market_window"] = market_window
