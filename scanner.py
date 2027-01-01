@@ -2253,8 +2253,12 @@ def update_market_window_history(state, d, technical_rating=None, now=None):
                     "window_id": cross_id, "side": cross_side, "cross_direction": cross_side,
                     "permitted_direction": cross_side, "cross_time": cross_id,
                     "started_at": cross_id, "ended_at": None, "expires_at": expires.isoformat(),
-                    "cross_axis_position": axis_position, "status": "open",
-                    "close_reason": None,
+                    "cross_axis_position": axis_position,
+                    "rsi_at_cross": rsi_at_cross,
+                    "price_at_cross": cross_snapshot.get("price_at_cross"),
+                    "logreg_mid_at_cross": cross_snapshot.get("logreg_mid_at_cross"),
+                    "price_axis_position": cross_snapshot.get("price_axis_position", "نامشخص"),
+                    "status": "open", "close_reason": None,
                 }
                 state["active_market_window"] = active
                 history.append(dict(active))
