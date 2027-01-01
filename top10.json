@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2027-01-01 19:29:37",
+  "updated_at_tehran": "2027-01-01 19:35:03",
   "count": 0,
   "candidates": [],
   "reserve_count": 0,
@@ -7,41 +7,41 @@
   "filter_diagnostics": {
     "BUY": {
       "logreg_direction": 83,
-      "rsi_position_aligned": 26,
-      "rsi_position_opposed": 57,
+      "rsi_position_aligned": 37,
+      "rsi_position_opposed": 46,
       "rsi_position_unknown": 0,
-      "rsi_cross_formed": 2,
-      "rsi_cross_not_formed": 81,
+      "rsi_cross_formed": 7,
+      "rsi_cross_not_formed": 76,
       "rsi_cross_unknown": 0,
-      "rsi_passed": 2,
+      "rsi_passed": 7,
       "macd_cross_formed": 0,
-      "macd_cross_not_formed": 2,
-      "macd_aligned": 1,
+      "macd_cross_not_formed": 7,
+      "macd_aligned": 6,
       "macd_opposed": 1,
       "macd_unknown": 0,
-      "technical_rating_aligned": 48,
-      "technical_rating_opposed": 35,
+      "technical_rating_aligned": 51,
+      "technical_rating_opposed": 32,
       "technical_rating_unknown": 0,
-      "all_oscillator_filters_pass": 1
+      "all_oscillator_filters_pass": 6
     },
     "SELL": {
       "logreg_direction": 105,
-      "rsi_position_aligned": 76,
-      "rsi_position_opposed": 29,
+      "rsi_position_aligned": 65,
+      "rsi_position_opposed": 40,
       "rsi_position_unknown": 0,
-      "rsi_cross_formed": 39,
-      "rsi_cross_not_formed": 66,
+      "rsi_cross_formed": 30,
+      "rsi_cross_not_formed": 75,
       "rsi_cross_unknown": 0,
-      "rsi_passed": 39,
-      "macd_cross_formed": 1,
-      "macd_cross_not_formed": 38,
-      "macd_aligned": 38,
-      "macd_opposed": 1,
+      "rsi_passed": 30,
+      "macd_cross_formed": 2,
+      "macd_cross_not_formed": 28,
+      "macd_aligned": 26,
+      "macd_opposed": 4,
       "macd_unknown": 0,
-      "technical_rating_aligned": 54,
-      "technical_rating_opposed": 51,
+      "technical_rating_aligned": 47,
+      "technical_rating_opposed": 58,
       "technical_rating_unknown": 0,
-      "all_oscillator_filters_pass": 38
+      "all_oscillator_filters_pass": 26
     }
   },
   "trigger_filter_diagnostics": {
@@ -77,30 +77,30 @@
   "btc_context": {
     "btc_rsi_direction": "نزولی",
     "btc_rsi_relation": "RSI پایین‌تر از Signal",
-    "btc_rsi_value": 37.89598372318412,
-    "btc_rsi_signal": 46.4265771538908,
+    "btc_rsi_value": 41.620950761000834,
+    "btc_rsi_signal": 45.97431189997255,
     "btc_rsi_cross_time": "2027-01-01T14:00:00+00:00",
     "btc_rsi_cross_axis_position": "زیر محور میانی",
     "btc_rsi_cross_price": 48891.0,
-    "btc_rsi_cross_lr_mid": 50288.6940490182,
-    "btc_lr_mid": 50288.6940490182,
-    "btc_lr_slope_pct": 0.02910975940002558,
+    "btc_rsi_cross_lr_mid": 50288.69404901829,
+    "btc_lr_mid": 50289.00718260871,
+    "btc_lr_slope_pct": 0.02899419330903985,
     "btc_lr_slope_direction": "مثبت و رو به بالا",
-    "btc_last_close": 48891.0,
-    "btc_last_close_lr_mid": 50288.6940490182,
+    "btc_last_close": 49035.0,
+    "btc_last_close_lr_mid": 50289.00718260871,
     "btc_last_close_axis_position": "پایین‌تر از خط میانی",
-    "btc_macd_value": -123.9181458707535,
-    "btc_macd_signal": -125.73969526146749,
-    "btc_macd_relation": "MACD بالاتر از Signal",
-    "btc_macd_hist": 1.821549390713983,
-    "btc_macd_hist_slope": -33.05041518485319,
-    "btc_macd_zero_position": "مثبت",
+    "btc_macd_value": -136.55620875480963,
+    "btc_macd_signal": -127.90299796219232,
+    "btc_macd_relation": "MACD پایین‌تر از Signal",
+    "btc_macd_hist": -8.653210792617315,
+    "btc_macd_hist_slope": -10.474760184155556,
+    "btc_macd_zero_position": "منفی",
     "btc_technical_ratings_all": {
-      "5m": "BEARISH",
+      "5m": "NEUTRAL",
       "15m": "BEARISH",
       "30m": "BEARISH",
       "1h": "BEARISH",
-      "4h": "BULLISH",
+      "4h": "BEARISH",
       "1d": "BULLISH"
     },
     "market_window": {
@@ -173,13 +173,13 @@
           "close_reason": "تقاطع معکوس RSI؛ پنجره قبلی بدون توجه به شرایط بازشدن بسته شد"
         }
       ],
-      "btc_lr_mid_slope_pct": 0.02910975940002558,
+      "btc_lr_mid_slope_pct": 0.02899419330903985,
       "btc_technical_ratings_all": {
-        "5m": "BEARISH",
+        "5m": "NEUTRAL",
         "15m": "BEARISH",
         "30m": "BEARISH",
         "1h": "BEARISH",
-        "4h": "BULLISH",
+        "4h": "BEARISH",
         "1d": "BULLISH"
       }
     }
@@ -254,13 +254,13 @@
         "close_reason": "تقاطع معکوس RSI؛ پنجره قبلی بدون توجه به شرایط بازشدن بسته شد"
       }
     ],
-    "btc_lr_mid_slope_pct": 0.02910975940002558,
+    "btc_lr_mid_slope_pct": 0.02899419330903985,
     "btc_technical_ratings_all": {
-      "5m": "BEARISH",
+      "5m": "NEUTRAL",
       "15m": "BEARISH",
       "30m": "BEARISH",
       "1h": "BEARISH",
-      "4h": "BULLISH",
+      "4h": "BEARISH",
       "1d": "BULLISH"
     }
   }
