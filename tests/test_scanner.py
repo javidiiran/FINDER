@@ -2724,7 +2724,7 @@ class MarketWindowReportScheduleTests(unittest.TestCase):
                 "expires_at": "2026-12-29T17:00:00+00:00",
             }],
         })
-        self.assertIn("پایان: 2026-12-29 20:30:00 تهران", report)
+        self.assertIn("شروع پایش RSI: 2026-12-29 20:30:00 تهران", report)
 
 class FiveMinuteHistoryMinimumTests(unittest.TestCase):
     def test_macd_warmup_is_indicator_data_not_an_extra_trigger_filter(self):
