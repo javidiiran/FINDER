@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2027-01-02 03:26:12",
+  "updated_at_tehran": "2027-01-02 03:31:48",
   "count": 0,
   "candidates": [],
   "reserve_count": 0,
@@ -19,29 +19,29 @@
       "macd_aligned": 1,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 9,
-      "technical_rating_opposed": 74,
+      "technical_rating_aligned": 8,
+      "technical_rating_opposed": 75,
       "technical_rating_unknown": 0,
       "all_oscillator_filters_pass": 1
     },
     "SELL": {
       "logreg_direction": 105,
-      "rsi_position_aligned": 97,
-      "rsi_position_opposed": 8,
+      "rsi_position_aligned": 99,
+      "rsi_position_opposed": 6,
       "rsi_position_unknown": 0,
-      "rsi_cross_formed": 16,
-      "rsi_cross_not_formed": 89,
+      "rsi_cross_formed": 9,
+      "rsi_cross_not_formed": 96,
       "rsi_cross_unknown": 0,
-      "rsi_passed": 16,
-      "macd_cross_formed": 3,
-      "macd_cross_not_formed": 13,
-      "macd_aligned": 16,
+      "rsi_passed": 9,
+      "macd_cross_formed": 2,
+      "macd_cross_not_formed": 7,
+      "macd_aligned": 9,
       "macd_opposed": 0,
       "macd_unknown": 0,
-      "technical_rating_aligned": 99,
-      "technical_rating_opposed": 6,
+      "technical_rating_aligned": 97,
+      "technical_rating_opposed": 8,
       "technical_rating_unknown": 0,
-      "all_oscillator_filters_pass": 16
+      "all_oscillator_filters_pass": 9
     }
   },
   "trigger_filter_diagnostics": {
@@ -77,23 +77,23 @@
   "btc_context": {
     "btc_rsi_direction": "نزولی",
     "btc_rsi_relation": "RSI پایین‌تر از Signal",
-    "btc_rsi_value": 23.62825695089657,
-    "btc_rsi_signal": 37.591763687315726,
+    "btc_rsi_value": 22.138608023152415,
+    "btc_rsi_signal": 35.84094416533239,
     "btc_rsi_cross_time": "2027-01-01T14:00:00+00:00",
     "btc_rsi_cross_axis_position": "زیر محور میانی",
     "btc_rsi_cross_price": 48891.0,
-    "btc_rsi_cross_lr_mid": 50288.6940490182,
-    "btc_lr_mid": 50244.86683411151,
-    "btc_lr_slope_pct": 0.027697604591003788,
+    "btc_rsi_cross_lr_mid": 50288.69404901829,
+    "btc_lr_mid": 50220.2273123149,
+    "btc_lr_slope_pct": 0.027328894266043235,
     "btc_lr_slope_direction": "مثبت و رو به بالا",
-    "btc_last_close": 47518.0,
-    "btc_last_close_lr_mid": 50244.86683411151,
+    "btc_last_close": 47322.0,
+    "btc_last_close_lr_mid": 50220.2273123149,
     "btc_last_close_axis_position": "پایین‌تر از خط میانی",
-    "btc_macd_value": -352.261206885305,
-    "btc_macd_signal": -204.5795283465977,
+    "btc_macd_value": -435.06918435005355,
+    "btc_macd_signal": -250.67745954861795,
     "btc_macd_relation": "MACD پایین‌تر از Signal",
-    "btc_macd_hist": -147.6816785387073,
-    "btc_macd_hist_slope": -53.94010733732236,
+    "btc_macd_hist": -184.3917248014356,
+    "btc_macd_hist_slope": -36.71004626325458,
     "btc_macd_zero_position": "منفی",
     "btc_technical_ratings_all": {
       "5m": "BEARISH",
@@ -101,7 +101,7 @@
       "30m": "BEARISH",
       "1h": "BEARISH",
       "4h": "BEARISH",
-      "1d": "BULLISH"
+      "1d": "BEARISH"
     },
     "market_window": {
       "open": false,
@@ -160,14 +160,14 @@
           "close_reason": "تقاطع معکوس RSI؛ پنجره قبلی بدون توجه به شرایط بازشدن بسته شد"
         }
       ],
-      "btc_lr_mid_slope_pct": 0.027697604591003788,
+      "btc_lr_mid_slope_pct": 0.027328894266043235,
       "btc_technical_ratings_all": {
         "5m": "BEARISH",
         "15m": "BEARISH",
         "30m": "BEARISH",
         "1h": "BEARISH",
         "4h": "BEARISH",
-        "1d": "BULLISH"
+        "1d": "BEARISH"
       }
     }
   },
@@ -228,14 +228,14 @@
         "close_reason": "تقاطع معکوس RSI؛ پنجره قبلی بدون توجه به شرایط بازشدن بسته شد"
       }
     ],
-    "btc_lr_mid_slope_pct": 0.027697604591003788,
+    "btc_lr_mid_slope_pct": 0.027328894266043235,
     "btc_technical_ratings_all": {
       "5m": "BEARISH",
       "15m": "BEARISH",
       "30m": "BEARISH",
       "1h": "BEARISH",
       "4h": "BEARISH",
-      "1d": "BULLISH"
+      "1d": "BEARISH"
     }
   }
 }
