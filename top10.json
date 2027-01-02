@@ -1,5 +1,5 @@
 {
-  "updated_at_tehran": "2027-01-02 06:39:37",
+  "updated_at_tehran": "2027-01-02 06:44:25",
   "count": 0,
   "candidates": [],
   "reserve_count": 0,
@@ -83,11 +83,11 @@
     "btc_rsi_cross_axis_position": "زیر محور میانی",
     "btc_rsi_cross_price": 48891.0,
     "btc_rsi_cross_lr_mid": 50288.69404901829,
-    "btc_lr_mid": 50134.91324929612,
+    "btc_lr_mid": 50134.913249296114,
     "btc_lr_slope_pct": 0.026124969247520724,
     "btc_lr_slope_direction": "مثبت و رو به بالا",
     "btc_last_close": 47160.0,
-    "btc_last_close_lr_mid": 50134.91324929612,
+    "btc_last_close_lr_mid": 50134.913249296114,
     "btc_last_close_axis_position": "پایین‌تر از خط میانی",
     "btc_macd_value": -613.707632313548,
     "btc_macd_signal": -414.0543136788442,
@@ -96,7 +96,7 @@
     "btc_macd_hist_slope": 22.694426018150693,
     "btc_macd_zero_position": "منفی",
     "btc_technical_ratings_all": {
-      "5m": "BEARISH",
+      "5m": "BULLISH",
       "15m": "BEARISH",
       "30m": "BEARISH",
       "1h": "BEARISH",
@@ -149,7 +149,7 @@
       ],
       "btc_lr_mid_slope_pct": 0.026124969247520724,
       "btc_technical_ratings_all": {
-        "5m": "BEARISH",
+        "5m": "BULLISH",
         "15m": "BEARISH",
         "30m": "BEARISH",
         "1h": "BEARISH",
@@ -204,7 +204,7 @@
     ],
     "btc_lr_mid_slope_pct": 0.026124969247520724,
     "btc_technical_ratings_all": {
-      "5m": "BEARISH",
+      "5m": "BULLISH",
       "15m": "BEARISH",
       "30m": "BEARISH",
       "1h": "BEARISH",
